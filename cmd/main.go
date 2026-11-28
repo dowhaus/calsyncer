@@ -2,6 +2,7 @@ package main
 
 import (
 	"flag"
+	"fmt"
 	"log/slog"
 	"os"
 
@@ -11,6 +12,13 @@ import (
 	"github.com/jdow/calsyncer/internal/syncer"
 )
 
+// Set at build time via -ldflags.
+var (
+	version = "dev"
+	commit  = "none"
+	date    = "unknown"
+)
+
 func main() {
 	configPath := flag.String("config", "config.json", "Path to JSON config file")
 	update := flag.Bool("update", false, "Make changes. Without this, no changes will be made as default is dry-run mode.")
@@ -18,7 +26,13 @@ func main() {
 	deleteAll := flag.Bool("delete", false, "Delete all events previously synced by calsyncer. WARNING: This is irreversible and will delete events from the destination calendar. Use with --update.")
 	inspect := flag.Bool("inspect", false, "Inspect destination calendar and show what calsyncer can see.")
 	calendar := flag.String("calendar", "", "only operate on a specific calendar from the config. use the calendar name as defined in the config file")
+	showVersion := flag.Bool("version", false, "Print version and exit")
 	flag.Parse()
+
+	if *showVersion {
+		fmt.Printf("calsyncer %s (commit %s, built %s)\n", version, commit, date)
+		return
+	}
 
 	level := slog.LevelInfo
 	if *verbose {

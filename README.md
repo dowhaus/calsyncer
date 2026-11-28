@@ -158,9 +158,25 @@ The `name` field is baked into every synced event as its ownership tag. **Do not
 -calendar string   Only operate on one source by name (useful for testing a single feed)
 -inspect           Show what calsyncer can see in the destination calendar, then exit
 -delete            Delete all events previously synced by calsyncer. Use with -update.
+-version           Print version, commit, and build date, then exit.
 ```
 
 **Default is dry-run.** Nothing is written to CalDAV unless `-update` is passed.
+
+## Binary releases
+
+Pushing a `v*` tag builds static binaries and attaches them to a GitHub release:
+
+- `calsyncer_<tag>_linux_arm64` — Home Assistant Green / ARM64 Linux
+- `calsyncer_<tag>_linux_amd64`
+- `calsyncer_<tag>_darwin_arm64`
+- `calsyncer_<tag>_darwin_amd64`
+- `SHA256SUMS` — checksums for all binaries
+
+Download the binary and `SHA256SUMS` from the release page, verify with
+`sha256sum -c SHA256SUMS --ignore-missing`, then make the binary executable.
+`calsyncer -version` prints the embedded tag, commit, and build date, which is
+what an update check should compare against the latest GitHub release tag.
 
 ## Running with Docker
 
