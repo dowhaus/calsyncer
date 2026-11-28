@@ -165,7 +165,9 @@ The `name` field is baked into every synced event as its ownership tag. **Do not
 
 ## Binary releases
 
-Pushing a `v*` tag builds static binaries and attaches them to a GitHub release:
+Every push to `main` automatically creates the next patch tag (`v0.1.0`,
+`v0.1.1`, …), builds static binaries, and attaches them to a GitHub release.
+Manual tags are not needed:
 
 - `calsyncer_<tag>_linux_arm64` — Home Assistant Green / ARM64 Linux
 - `calsyncer_<tag>_linux_amd64`
