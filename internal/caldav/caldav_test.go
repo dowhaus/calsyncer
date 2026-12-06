@@ -1,14 +1,15 @@
-package caldav
+package caldav_test
 
 import (
 	"testing"
 
+	"github.com/dowhaus/calsyncer/internal/caldav"
+	calsyncer "github.com/dowhaus/calsyncer/internal/ical"
 	ical "github.com/emersion/go-ical"
-	"github.com/emersion/go-webdav/caldav"
-	calsyncer "github.com/jdow/calsyncer/internal/ical"
+	webdavcaldav "github.com/emersion/go-webdav/caldav"
 )
 
-func buildCalendarObject(props map[string]string) caldav.CalendarObject {
+func buildCalendarObject(props map[string]string) webdavcaldav.CalendarObject {
 	ev := ical.NewComponent(ical.CompEvent)
 	for name, val := range props {
 		p := ical.NewProp(name)
@@ -19,7 +20,7 @@ func buildCalendarObject(props map[string]string) caldav.CalendarObject {
 	cal := ical.NewCalendar()
 	cal.Children = append(cal.Children, ev)
 
-	return caldav.CalendarObject{
+	return webdavcaldav.CalendarObject{
 		Path: "/calendars/test/event.ics",
 		ETag: `"abc123"`,
 		Data: cal,
@@ -33,8 +34,8 @@ func TestExtractSyncerMeta_Owned(t *testing.T) {
 		calsyncer.PropOriginHash: "deadbeef",
 	})
 
-	c := &Client{}
-	source, originUID, hash := c.extractSyncerMeta(obj)
+	c := &caldav.Client{}
+	source, originUID, hash := c.ExtractSyncerMeta(obj)
 
 	if source != "oncall" {
 		t.Errorf("source: got %q, want %q", source, "oncall")
@@ -55,8 +56,8 @@ func TestExtractSyncerMeta_ICloudFallback(t *testing.T) {
 		calsyncer.PropOriginHash: "cafebabe",
 	})
 
-	c := &Client{}
-	source, originUID, hash := c.extractSyncerMeta(obj)
+	c := &caldav.Client{}
+	source, originUID, hash := c.ExtractSyncerMeta(obj)
 
 	if source != "work" {
 		t.Errorf("source: got %q, want %q", source, "work")
@@ -78,10 +79,10 @@ func TestExtractSyncerMeta_SkipsNonVEVENT(t *testing.T) {
 
 	cal := ical.NewCalendar()
 	cal.Children = append(cal.Children, vtz)
-	obj := caldav.CalendarObject{Path: "/test.ics", Data: cal}
+	obj := webdavcaldav.CalendarObject{Path: "/test.ics", Data: cal}
 
-	c := &Client{}
-	source, originUID, hash := c.extractSyncerMeta(obj)
+	c := &caldav.Client{}
+	source, originUID, hash := c.ExtractSyncerMeta(obj)
 	if source != "" || originUID != "" || hash != "" {
 		t.Errorf("expected all empty for VTIMEZONE-only calendar, got %q %q %q", source, originUID, hash)
 	}
@@ -100,10 +101,10 @@ func TestExtractSyncerMeta_SkipsExceptionVEVENT(t *testing.T) {
 
 	cal := ical.NewCalendar()
 	cal.Children = append(cal.Children, ev)
-	obj := caldav.CalendarObject{Path: "/test.ics", Data: cal}
+	obj := webdavcaldav.CalendarObject{Path: "/test.ics", Data: cal}
 
-	c := &Client{}
-	source, _, _ := c.extractSyncerMeta(obj)
+	c := &caldav.Client{}
+	source, _, _ := c.ExtractSyncerMeta(obj)
 	if source != "" {
 		t.Errorf("expected empty source from exception VEVENT, got %q", source)
 	}
@@ -112,10 +113,10 @@ func TestExtractSyncerMeta_SkipsExceptionVEVENT(t *testing.T) {
 func TestExtractSyncerMeta_EmptyCalendar(t *testing.T) {
 	// VCALENDAR with no VEVENTs — the for loop body is never entered, returns empty
 	cal := ical.NewCalendar()
-	obj := caldav.CalendarObject{Path: "/test.ics", Data: cal}
+	obj := webdavcaldav.CalendarObject{Path: "/test.ics", Data: cal}
 
-	c := &Client{}
-	source, originUID, hash := c.extractSyncerMeta(obj)
+	c := &caldav.Client{}
+	source, originUID, hash := c.ExtractSyncerMeta(obj)
 	if source != "" || originUID != "" || hash != "" {
 		t.Errorf("expected all empty for VCALENDAR with no events, got source=%q uid=%q hash=%q", source, originUID, hash)
 	}
@@ -128,8 +129,8 @@ func TestExtractSyncerMeta_NotOwned(t *testing.T) {
 		ical.PropUID:     "external-uid-789",
 	})
 
-	c := &Client{}
-	source, originUID, hash := c.extractSyncerMeta(obj)
+	c := &caldav.Client{}
+	source, originUID, hash := c.ExtractSyncerMeta(obj)
 
 	if source != "" {
 		t.Errorf("source: got %q, want empty", source)

@@ -2,10 +2,12 @@ package config_test
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/jdow/calsyncer/internal/config"
+	"github.com/dowhaus/appconf"
+	"github.com/dowhaus/calsyncer/internal/config"
 )
 
 func writeConfigFile(t *testing.T, content string) string {
@@ -209,5 +211,85 @@ func TestValidate_MissingSourceURL(t *testing.T) {
 	_, err := config.LoadConfig(path)
 	if err == nil {
 		t.Fatal("expected error for missing source URL")
+	}
+}
+
+func TestFromAppConf_ErrorsAndJSONSources(t *testing.T) {
+	if _, err := config.FromAppConf(nil); err == nil {
+		t.Fatal("expected error for nil appconf")
+	}
+	if _, err := config.LoadFromAppConfOrFile(nil, "config.json"); err == nil {
+		t.Fatal("expected error for nil appconf in LoadFromAppConfOrFile")
+	}
+
+	// UnmarshalKey error when destination.url has incompatible type
+	badDest := appconf.New()
+	badDest.Set("destination.url", []string{"not-a-string"}, appconf.SourceDefault)
+	if _, err := config.FromAppConf(badDest); err == nil {
+		t.Fatal("expected error when destination.url has invalid type")
+	}
+
+	// Unmarshalable sources value
+	badMarshal := appconf.New()
+	badMarshal.Set("destination.url", "http://x", appconf.SourceDefault)
+	badMarshal.Set("destination.username", "u", appconf.SourceDefault)
+	badMarshal.Set("destination.password", "p", appconf.SourceDefault)
+	badMarshal.Set("destination.calendarName", "c", appconf.SourceDefault)
+	badMarshal.Set("sources", func() {}, appconf.SourceDefault)
+	if _, err := config.FromAppConf(badMarshal); err == nil {
+		t.Fatal("expected error when sources cannot be JSON marshaled")
+	}
+
+	// Invalid JSON string in sources
+	badJSONSources := appconf.New()
+	badJSONSources.Set("destination.url", "http://x", appconf.SourceDefault)
+	badJSONSources.Set("destination.username", "u", appconf.SourceDefault)
+	badJSONSources.Set("destination.password", "p", appconf.SourceDefault)
+	badJSONSources.Set("destination.calendarName", "c", appconf.SourceDefault)
+	badJSONSources.Set("sources", "{invalid", appconf.SourceEnv)
+	if _, err := config.FromAppConf(badJSONSources); err == nil {
+		t.Fatal("expected error for invalid JSON string in sources")
+	}
+
+	// Valid JSON string in sources
+	validJSONSources := appconf.New()
+	validJSONSources.Set("destination.url", "http://x", appconf.SourceDefault)
+	validJSONSources.Set("destination.username", "u", appconf.SourceDefault)
+	validJSONSources.Set("destination.password", "p", appconf.SourceDefault)
+	validJSONSources.Set("destination.calendarName", "c", appconf.SourceDefault)
+	validJSONSources.Set("sources", `[{"name":"s","type":"ical","url":"http://x"}]`, appconf.SourceEnv)
+	cfg, err := config.FromAppConf(validJSONSources)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(cfg.Sources) != 1 || cfg.Sources[0].Name != "s" {
+		t.Errorf("unexpected sources: %+v", cfg.Sources)
+	}
+}
+
+func TestLoadFromAppConfOrFile_Fallback(t *testing.T) {
+	dir := t.TempDir()
+	validPath := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(validPath, []byte(`{
+		"destination": {"url":"http://x","username":"u","password":"p","calendarName":"c"},
+		"sources": [{"name":"s","type":"ical","url":"http://x"}]
+	}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := config.LoadFromAppConfOrFile(appconf.New(), validPath)
+	if err != nil {
+		t.Fatalf("LoadFromAppConfOrFile valid: %v", err)
+	}
+	if cfg.Destination.URL != "http://x" {
+		t.Errorf("got URL %q", cfg.Destination.URL)
+	}
+
+	badPath := filepath.Join(dir, "bad.json")
+	if err := os.WriteFile(badPath, []byte(`not json`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := config.LoadFromAppConfOrFile(appconf.New(), badPath); err == nil {
+		t.Fatal("expected error for invalid fallback file")
 	}
 }

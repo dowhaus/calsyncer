@@ -1,13 +1,16 @@
 package ical_test
 
 import (
+	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/dowhaus/calsyncer/internal/ical"
 	goical "github.com/emersion/go-ical"
-	"github.com/jdow/calsyncer/internal/ical"
 )
 
 func TestFetchEventGroups_HTTPError(t *testing.T) {
@@ -314,5 +317,36 @@ END:VCALENDAR`
 	}
 	if ical.PropValue(ex, goical.PropRecurrenceID) != "20240403T090000Z" {
 		t.Errorf("unexpected RECURRENCE-ID: %q", ical.PropValue(ex, goical.PropRecurrenceID))
+	}
+}
+
+func TestFetchEventGroups_InvalidURL(t *testing.T) {
+	f := ical.NewHTTPFetcher()
+	if _, err := f.FetchEventGroups("://invalid-url"); err == nil {
+		t.Fatal("expected error for invalid URL")
+	}
+}
+
+type errCloseBody struct{ io.Reader }
+
+func (errCloseBody) Close() error { return errors.New("close error") }
+
+type errCloseTransport struct{}
+
+func (errCloseTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Body:       errCloseBody{strings.NewReader("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n")},
+	}, nil
+}
+
+func TestFetchEventGroups_CloseBodyError(t *testing.T) {
+	f := ical.NewHTTPFetcher(ical.WithHTTPClient(&http.Client{Transport: errCloseTransport{}}))
+	groups, err := f.FetchEventGroups("http://example.com/cal.ics")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(groups) != 0 {
+		t.Errorf("expected 0 groups, got %d", len(groups))
 	}
 }

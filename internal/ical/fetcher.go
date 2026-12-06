@@ -1,12 +1,14 @@
 package ical
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"time"
 
+	"github.com/dowhaus/sets"
 	goical "github.com/emersion/go-ical"
 )
 
@@ -48,7 +50,7 @@ func NewHTTPFetcher(opts ...Option) *HTTPFetcher {
 		f.client = &http.Client{Timeout: 30 * time.Second}
 	}
 	if f.logger == nil {
-		f.logger = slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		f.logger = slog.New(slog.DiscardHandler)
 	}
 	return f
 }
@@ -61,7 +63,11 @@ func NewHTTPFetcher(opts ...Option) *HTTPFetcher {
 //     is no parent VEVENT — each occurrence is treated as a standalone event
 //  3. One-off events: a plain VEVENT with no RRULE or RECURRENCE-ID
 func (f *HTTPFetcher) FetchEventGroups(url string) (map[string]*EventGroup, error) {
-	resp, err := f.client.Get(url)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, url, nil)
+	if err != nil {
+		return nil, fmt.Errorf("creating request for %s: %w", url, err)
+	}
+	resp, err := f.client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("HTTP GET %s: %w", url, err)
 	}
@@ -85,13 +91,13 @@ func (f *HTTPFetcher) FetchEventGroups(url string) (map[string]*EventGroup, erro
 	// First pass: identify which UIDs have a parent event.
 	// This lets us distinguish true recurring-series exceptions from
 	// Google-style pre-expanded occurrences that have no parent.
-	parents := make(map[string]bool)
+	parents := sets.New[string]()
 	for _, child := range cal.Children {
 		if child.Name != goical.CompEvent {
 			continue
 		}
 		if child.Props.Get(goical.PropRecurrenceID) == nil {
-			parents[componentUID(child)] = true
+			parents.Add(componentUID(child))
 		}
 	}
 
@@ -108,7 +114,7 @@ func (f *HTTPFetcher) FetchEventGroups(url string) (map[string]*EventGroup, erro
 		recurrenceID := child.Props.Get(goical.PropRecurrenceID)
 
 		if recurrenceID != nil {
-			if parents[uid] {
+			if parents.Contains(uid) {
 				// Exception for a known recurring series — attach to the parent's group.
 				g, ok := groups[uid]
 				if !ok {
@@ -150,13 +156,6 @@ func (f *HTTPFetcher) FetchEventGroups(url string) (map[string]*EventGroup, erro
 		g.Parent = child
 	}
 
-	// Drop any groups without a parent (malformed: exceptions with no parent).
-	for key, g := range groups {
-		if g.Parent == nil {
-			delete(groups, key)
-		}
-	}
-
 	f.logger.Debug("fetched event groups",
 		"total", len(groups),
 	)
@@ -195,7 +194,7 @@ func componentUID(ev *goical.Component) string {
 
 func simpleHash(s string) uint64 {
 	var h uint64 = 14695981039346656037
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		h ^= uint64(s[i])
 		h *= 1099511628211
 	}
