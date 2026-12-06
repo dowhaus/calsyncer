@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dowhaus/calsyncer/internal/ical"
 	goical "github.com/emersion/go-ical"
-	"github.com/jdow/calsyncer/internal/ical"
 )
 
 func makeEvent(uid, summary, dtstart, dtend string) *goical.Component {
@@ -26,13 +26,16 @@ func makeEvent(uid, summary, dtstart, dtend string) *goical.Component {
 	return ev
 }
 
-func makeGroup(uid, summary, dtstart, dtend string) *ical.EventGroup {
+func makeGroup(summary, dtstart, dtend string) *ical.EventGroup {
+	const uid = "uid1"
 	ev := makeEvent(uid, summary, dtstart, dtend)
 	key := uid + ":" + dtstart
 	return &ical.EventGroup{UID: uid, Key: key, Parent: ev}
 }
 
-func makeDateGroup(uid, summary, dtstart, dtend string) *ical.EventGroup {
+func makeDateGroup(summary, dtend string) *ical.EventGroup {
+	const uid = "uid1"
+	const dtstart = "20240115"
 	ev := goical.NewComponent(goical.CompEvent)
 	ev.Props.SetText(goical.PropUID, uid)
 	ev.Props.SetText(goical.PropSummary, summary)
@@ -58,7 +61,8 @@ func mustParseDate(s string) time.Time {
 	return t
 }
 
-func makeTimedGroup(uid, summary string, dtstart, dtend time.Time) *ical.EventGroup {
+func makeTimedGroup(summary string, dtstart, dtend time.Time) *ical.EventGroup {
+	const uid = "uid1"
 	ev := goical.NewComponent(goical.CompEvent)
 	ev.Props.SetText(goical.PropUID, uid)
 	ev.Props.SetText(goical.PropSummary, summary)
@@ -76,7 +80,7 @@ func makeTimedGroup(uid, summary string, dtstart, dtend time.Time) *ical.EventGr
 }
 
 func TestSummary_WithSummary(t *testing.T) {
-	g := makeGroup("uid1", "My Event", "20240115T090000Z", "20240115T100000Z")
+	g := makeGroup("My Event", "20240115T090000Z", "20240115T100000Z")
 	if got := g.Summary(); got != "My Event" {
 		t.Errorf("got %q, want %q", got, "My Event")
 	}
@@ -99,7 +103,7 @@ func makeException(uid, summary, dtstart, recurrenceID string) *goical.Component
 }
 
 func TestHashGroup_WithExceptions(t *testing.T) {
-	g := makeGroup("uid1", "Recurring", "20240115T090000Z", "20240115T100000Z")
+	g := makeGroup("Recurring", "20240115T090000Z", "20240115T100000Z")
 	ex1 := makeException("uid1", "Exception A", "20240116T090000Z", "20240116T090000Z")
 	ex2 := makeException("uid1", "Exception B", "20240117T090000Z", "20240117T090000Z")
 	g.Exceptions = []*goical.Component{ex1, ex2}
@@ -107,7 +111,7 @@ func TestHashGroup_WithExceptions(t *testing.T) {
 	h1 := ical.HashGroup(g)
 
 	// Reverse exception order — hash must be stable (exceptions are sorted by RECURRENCE-ID)
-	g2 := makeGroup("uid1", "Recurring", "20240115T090000Z", "20240115T100000Z")
+	g2 := makeGroup("Recurring", "20240115T090000Z", "20240115T100000Z")
 	g2.Exceptions = []*goical.Component{ex2, ex1}
 	h2 := ical.HashGroup(g2)
 
@@ -117,7 +121,7 @@ func TestHashGroup_WithExceptions(t *testing.T) {
 
 	// Change an exception — hash must differ
 	ex1mod := makeException("uid1", "Exception A MODIFIED", "20240116T090000Z", "20240116T090000Z")
-	g3 := makeGroup("uid1", "Recurring", "20240115T090000Z", "20240115T100000Z")
+	g3 := makeGroup("Recurring", "20240115T090000Z", "20240115T100000Z")
 	g3.Exceptions = []*goical.Component{ex1mod, ex2}
 	h3 := ical.HashGroup(g3)
 	if h1 == h3 {
@@ -258,7 +262,7 @@ func TestPropValue(t *testing.T) {
 }
 
 func TestHashGroup_Stable(t *testing.T) {
-	g := makeGroup("uid1", "Test Event", "20240115T090000Z", "20240115T100000Z")
+	g := makeGroup("Test Event", "20240115T090000Z", "20240115T100000Z")
 	h1 := ical.HashGroup(g)
 	h2 := ical.HashGroup(g)
 	if h1 != h2 {
@@ -267,8 +271,8 @@ func TestHashGroup_Stable(t *testing.T) {
 }
 
 func TestHashGroup_ContentChange(t *testing.T) {
-	g1 := makeGroup("uid1", "Original Summary", "20240115T090000Z", "20240115T100000Z")
-	g2 := makeGroup("uid1", "Changed Summary", "20240115T090000Z", "20240115T100000Z")
+	g1 := makeGroup("Original Summary", "20240115T090000Z", "20240115T100000Z")
+	g2 := makeGroup("Changed Summary", "20240115T090000Z", "20240115T100000Z")
 
 	h1 := ical.HashGroup(g1)
 	h2 := ical.HashGroup(g2)
@@ -281,7 +285,7 @@ func TestSplitMultiDayGroup_SingleDay(t *testing.T) {
 	// Same local day: no split expected.
 	start := time.Date(2024, 1, 15, 9, 0, 0, 0, time.Local)
 	end := time.Date(2024, 1, 15, 17, 0, 0, 0, time.Local)
-	g := makeTimedGroup("uid1", "Single Day", start, end)
+	g := makeTimedGroup("Single Day", start, end)
 
 	result := ical.SplitMultiDayGroup(g, time.Local)
 	if len(result) != 1 {
@@ -297,7 +301,7 @@ func TestSplitMultiDayGroup_TwoDay(t *testing.T) {
 	// segment would ever exist, so it should NOT be split.
 	start := time.Date(2024, 1, 15, 9, 0, 0, 0, time.Local)
 	end := time.Date(2024, 1, 16, 17, 0, 0, 0, time.Local)
-	g := makeTimedGroup("uid1", "Two Day", start, end)
+	g := makeTimedGroup("Two Day", start, end)
 
 	result := ical.SplitMultiDayGroup(g, time.Local)
 	if len(result) != 1 {
@@ -312,7 +316,7 @@ func TestSplitMultiDayGroup_ThreeDay(t *testing.T) {
 	// Mon 09:00 → Wed 17:00 local — timed + allday + timed.
 	start := time.Date(2024, 1, 15, 9, 0, 0, 0, time.Local)
 	end := time.Date(2024, 1, 17, 17, 0, 0, 0, time.Local)
-	g := makeTimedGroup("uid1", "Three Day", start, end)
+	g := makeTimedGroup("Three Day", start, end)
 
 	result := ical.SplitMultiDayGroup(g, time.Local)
 	if len(result) != 3 {
@@ -342,7 +346,7 @@ func TestSplitMultiDayGroup_ThreeDay(t *testing.T) {
 func TestSplitMultiDayGroup_Recurring(t *testing.T) {
 	start := time.Date(2024, 1, 15, 9, 0, 0, 0, time.Local)
 	end := time.Date(2024, 1, 17, 17, 0, 0, 0, time.Local)
-	g := makeTimedGroup("uid1", "Recurring Multi-Day", start, end)
+	g := makeTimedGroup("Recurring Multi-Day", start, end)
 
 	// Add RRULE to make it recurring
 	rrule := goical.NewProp(goical.PropRecurrenceRule)
@@ -360,7 +364,7 @@ func TestSplitMultiDayGroup_Recurring(t *testing.T) {
 
 func TestSplitMultiDayGroup_AllDayInput(t *testing.T) {
 	// DATE-only DTSTART should not be split
-	g := makeDateGroup("uid1", "All Day", "20240115", "20240117")
+	g := makeDateGroup("All Day", "20240117")
 
 	result := ical.SplitMultiDayGroup(g, time.Local)
 	if len(result) != 1 {
@@ -378,16 +382,16 @@ func TestIsAllDayBusy(t *testing.T) {
 	// Pacific for a work OOO block). Any "Busy" event spanning at least one
 	// full calendar day in between must be recognized and dropped whole,
 	// not just the all-day middle days SplitMultiDayGroup would carve out.
-	midnightToMidnight := makeTimedGroup("uid1", "Busy",
+	midnightToMidnight := makeTimedGroup("Busy",
 		time.Date(2024, 1, 15, 0, 0, 0, 0, time.UTC),
 		time.Date(2024, 1, 22, 0, 0, 0, 0, time.UTC))
-	offsetEdges := makeTimedGroup("uid1", "Busy",
+	offsetEdges := makeTimedGroup("Busy",
 		time.Date(2024, 1, 15, 8, 0, 0, 0, time.UTC),
 		time.Date(2024, 1, 19, 17, 0, 0, 0, time.UTC))
-	adjacentDayOnly := makeTimedGroup("uid1", "Busy",
+	adjacentDayOnly := makeTimedGroup("Busy",
 		time.Date(2024, 1, 15, 20, 0, 0, 0, time.UTC),
 		time.Date(2024, 1, 16, 8, 0, 0, 0, time.UTC))
-	recurringMultiDay := makeTimedGroup("uid1", "Busy",
+	recurringMultiDay := makeTimedGroup("Busy",
 		time.Date(2024, 1, 15, 8, 0, 0, 0, time.UTC),
 		time.Date(2024, 1, 19, 17, 0, 0, 0, time.UTC))
 	recurringMultiDay.Parent.Props.SetText(goical.PropRecurrenceRule, "FREQ=WEEKLY")
@@ -397,10 +401,10 @@ func TestIsAllDayBusy(t *testing.T) {
 		g    *ical.EventGroup
 		want bool
 	}{
-		{"all-day Busy", makeDateGroup("uid1", "Busy", "20240115", "20240116"), true},
-		{"all-day other summary", makeDateGroup("uid1", "Vacation", "20240115", "20240116"), false},
-		{"timed Busy, same day", makeGroup("uid1", "Busy", "20240115T090000Z", "20240115T100000Z"), false},
-		{"all-day lowercase busy", makeDateGroup("uid1", "busy", "20240115", "20240116"), false},
+		{"all-day Busy", makeDateGroup("Busy", "20240116"), true},
+		{"all-day other summary", makeDateGroup("Vacation", "20240116"), false},
+		{"timed Busy, same day", makeGroup("Busy", "20240115T090000Z", "20240115T100000Z"), false},
+		{"all-day lowercase busy", makeDateGroup("busy", "20240116"), false},
 		{"midnight-to-midnight Busy (Google OOO export)", midnightToMidnight, true},
 		{"offset-edge multi-day Busy (real OOO shape)", offsetEdges, true},
 		{"adjacent-day-only Busy (no full day between)", adjacentDayOnly, false},
@@ -420,7 +424,7 @@ func TestSplitMultiDayGroup_OncallAdjacentDay(t *testing.T) {
 	// but never spans a full calendar day, so it must NOT be split.
 	start := time.Date(2024, 1, 15, 9, 0, 0, 0, time.Local)
 	end := time.Date(2024, 1, 16, 8, 0, 0, 0, time.Local)
-	g := makeTimedGroup("uid1", "Oncall", start, end)
+	g := makeTimedGroup("Oncall", start, end)
 
 	result := ical.SplitMultiDayGroup(g, time.Local)
 	if len(result) != 1 {
@@ -435,7 +439,7 @@ func TestSplitMultiDayGroup_MidnightEnd(t *testing.T) {
 	// Mon 09:00 → Tue 00:00 local: adjacent days only, no split needed.
 	start := time.Date(2024, 1, 15, 9, 0, 0, 0, time.Local)
 	end := time.Date(2024, 1, 16, 0, 0, 0, 0, time.Local)
-	g := makeTimedGroup("uid1", "Midnight End", start, end)
+	g := makeTimedGroup("Midnight End", start, end)
 
 	result := ical.SplitMultiDayGroup(g, time.Local)
 	if len(result) != 1 {
@@ -461,7 +465,7 @@ func TestSplitMultiDayGroup_FloatingTimeUsesConfiguredLoc(t *testing.T) {
 	}
 
 	// 11pm Jan 15 -> 5pm Jan 19, floating (no TZID/Z on the raw value).
-	g := makeGroup("uid1", "OOO", "20240115T230000", "20240119T170000")
+	g := makeGroup("OOO", "20240115T230000", "20240119T170000")
 
 	result := ical.SplitMultiDayGroup(g, loc)
 	if len(result) != 5 {
@@ -506,5 +510,44 @@ func checkTimedSegment(t *testing.T, seg *ical.EventGroup, wantStart, wantEnd ti
 	}
 	if !gotEnd.Equal(wantEnd) {
 		t.Errorf("DTEND: got %v, want %v", gotEnd, wantEnd)
+	}
+}
+
+func TestIsAllDayBusy_EdgeCases(t *testing.T) {
+	// Missing DTSTART
+	evNoStart := goical.NewComponent(goical.CompEvent)
+	evNoStart.Props.SetText(goical.PropSummary, "Busy")
+	if ical.IsAllDayBusy(&ical.EventGroup{Parent: evNoStart, UID: "u1", Key: "u1"}, time.UTC) {
+		t.Error("expected false when DTSTART is missing")
+	}
+
+	// Recurring Busy event
+	evRecur := goical.NewComponent(goical.CompEvent)
+	evRecur.Props.SetText(goical.PropSummary, "Busy")
+	pStart := goical.NewProp(goical.PropDateTimeStart)
+	pStart.Value = "20240115T090000Z"
+	evRecur.Props[goical.PropDateTimeStart] = []goical.Prop{*pStart}
+	pRRule := goical.NewProp(goical.PropRecurrenceRule)
+	pRRule.Value = "FREQ=DAILY;COUNT=3"
+	evRecur.Props[goical.PropRecurrenceRule] = []goical.Prop{*pRRule}
+	if ical.IsAllDayBusy(&ical.EventGroup{Parent: evRecur, UID: "u2", Key: "u2"}, time.UTC) {
+		t.Error("expected false for recurring Busy event")
+	}
+
+	// Invalid DTSTART with nil loc
+	evBad := goical.NewComponent(goical.CompEvent)
+	evBad.Props.SetText(goical.PropSummary, "Busy")
+	pBad := goical.NewProp(goical.PropDateTimeStart)
+	pBad.Value = "not-a-date"
+	evBad.Props[goical.PropDateTimeStart] = []goical.Prop{*pBad}
+	if ical.IsAllDayBusy(&ical.EventGroup{Parent: evBad, UID: "u3", Key: "u3"}, nil) {
+		t.Error("expected false when DTSTART is unparseable")
+	}
+
+	// SplitMultiDayGroup with unparseable DTSTART and nil loc returns as-is
+	gBad := &ical.EventGroup{Parent: evBad, UID: "u3", Key: "u3"}
+	segs := ical.SplitMultiDayGroup(gBad, nil)
+	if len(segs) != 1 || segs[0] != gBad {
+		t.Errorf("expected single unsplit group for unparseable DTSTART, got %d", len(segs))
 	}
 }

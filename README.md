@@ -149,25 +149,31 @@ Both `whenSummary` and `whenSummaryContains` are optional match conditions. If n
 
 The `name` field is baked into every synced event as its ownership tag. **Do not rename a source** after the first sync — calsyncer won't be able to match old events and will create duplicates. If you must rename, run once with an empty or unreachable feed URL for that source (to delete all its events), then rename.
 
-## CLI flags
+## CLI usage
+
+Subcommands:
+
+- `calsyncer` / `calsyncer sync` — sync configured iCal feeds to the destination CalDAV calendar
+- `calsyncer inspect` — show what calsyncer can see in the destination calendar
+- `calsyncer delete` — delete all events previously synced by calsyncer (use with `--update`)
+- `calsyncer version` — print version and exit
+- `calsyncer help` — show help for any command
+
+Common flags:
 
 ```text
--config string     Path to JSON config file (default "config.json")
--update            Make changes. Without this flag, no changes are written (dry-run mode).
--verbose           Enable debug logging
--calendar string   Only operate on one source by name (useful for testing a single feed)
--inspect           Show what calsyncer can see in the destination calendar, then exit
--delete            Delete all events previously synced by calsyncer. Use with -update.
--version           Print version, commit, and build date, then exit.
+-c, --config string     Path to config file (JSON, YAML, TOML, .env; falls back to config.json if present)
+-u, --update            Make changes. Without this flag, no changes are written (dry-run mode).
+-v, --verbose           Enable debug logging
+    --calendar string   Only operate on one source by name (useful for testing a single feed)
+-V, --version           Print version and exit
 ```
 
-**Default is dry-run.** Nothing is written to CalDAV unless `-update` is passed.
+**Default is dry-run.** Nothing is written to CalDAV unless `--update` (`-u`) is passed.
 
 ## Binary releases
 
-Every push to `main` automatically creates the next patch tag (`v0.1.0`,
-`v0.1.1`, …), builds static binaries, and attaches them to a GitHub release.
-Manual tags are not needed:
+Releases attach static binaries and `SHA256SUMS` to each GitHub release:
 
 - `calsyncer_<tag>_linux_arm64` — Home Assistant Green / ARM64 Linux
 - `calsyncer_<tag>_linux_amd64`
@@ -177,27 +183,26 @@ Manual tags are not needed:
 
 Download the binary and `SHA256SUMS` from the release page, verify with
 `sha256sum -c SHA256SUMS --ignore-missing`, then make the binary executable.
-`calsyncer -version` prints the embedded tag, commit, and build date, which is
-what an update check should compare against the latest GitHub release tag.
+`calsyncer --version` prints the embedded release tag.
 
 ## Running with Docker
 
 ```bash
 docker run --rm \
   -v /path/to/your/config.json:/config/config.json:ro \
-  ghcr.io/jdow/calsyncer:latest \
-  -config /config/config.json -update
+  ghcr.io/dowhaus/calsyncer:latest \
+  --config /config/config.json --update
 ```
 
-For scheduled runs on a Synology or any Docker host, mount your config read-only and add `-update` to actually write changes.
+For scheduled runs on a Synology or any Docker host, mount your config read-only and add `--update` to actually write changes.
 
 ## Building from source
 
 ```bash
-git clone https://github.com/jdow/calsyncer
-cd calsyncer/cmd
-go build -o calsyncer .
-./calsyncer -config config.json -update
+git clone https://github.com/dowhaus/calsyncer
+cd calsyncer
+go build -o calsyncer ./cmd/calsyncer
+./calsyncer --config config.json --update
 ```
 
 ## Cron / systemd
@@ -205,7 +210,7 @@ go build -o calsyncer .
 ### crontab (every 15 minutes)
 
 ```crontab
-*/15 * * * * docker run --rm -v /volume1/docker/calsyncer/config.json:/config/config.json:ro ghcr.io/jdow/calsyncer:latest -config /config/config.json -update >> /var/log/calsyncer.log 2>&1
+*/15 * * * * docker run --rm -v /volume1/docker/calsyncer/config.json:/config/config.json:ro ghcr.io/dowhaus/calsyncer:latest --config /config/config.json --update >> /var/log/calsyncer.log 2>&1
 ```
 
 ### systemd timer
@@ -221,8 +226,8 @@ After=network-online.target
 Type=oneshot
 ExecStart=docker run --rm \
   -v /path/to/config.json:/config/config.json:ro \
-  ghcr.io/jdow/calsyncer:latest \
-  -config /config/config.json -update
+  ghcr.io/dowhaus/calsyncer:latest \
+  --config /config/config.json --update
 ```
 
 `/etc/systemd/system/calsyncer.timer`:
@@ -254,6 +259,10 @@ In DSM: **Control Panel → Task Scheduler → Create → Scheduled Task → Use
   ```bash
   docker run --rm \
     -v /volume1/docker/calsyncer/config.json:/config/config.json:ro \
-    ghcr.io/jdow/calsyncer:latest \
-    -config /config/config.json -update
+    ghcr.io/dowhaus/calsyncer:latest \
+    --config /config/config.json --update
   ```
+
+## License
+
+BSD 2-Clause. See [LICENSE](LICENSE).

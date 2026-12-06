@@ -11,11 +11,11 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/dowhaus/calsyncer/internal/config"
+	calsyncer "github.com/dowhaus/calsyncer/internal/ical"
 	ical "github.com/emersion/go-ical"
 	"github.com/emersion/go-webdav"
 	"github.com/emersion/go-webdav/caldav"
-	"github.com/jdow/calsyncer/internal/config"
-	calsyncer "github.com/jdow/calsyncer/internal/ical"
 )
 
 // Client is the CalDAV client used throughout calsyncer.
@@ -134,7 +134,7 @@ func (c *Client) FetchSyncedObjects(ctx context.Context, sourceName string) (map
 
 	result := make(map[string]*SyncedObject)
 	for _, obj := range objects {
-		source, originUID, hash := c.extractSyncerMeta(obj)
+		source, originUID, hash := c.ExtractSyncerMeta(obj)
 		if source == "" {
 			continue // not owned by calsyncer
 		}
@@ -155,10 +155,10 @@ func (c *Client) FetchSyncedObjects(ctx context.Context, sourceName string) (map
 	return result, nil
 }
 
-// extractSyncerMeta reads calsyncer's tracking properties from the parent VEVENT.
+// ExtractSyncerMeta reads calsyncer's tracking properties from the parent VEVENT.
 // Returns empty strings if the object was not written by calsyncer.
 // iCloud remaps X-CALSYNCER-SRC → SOURCE, so we fall back to the standard SOURCE prop.
-func (c *Client) extractSyncerMeta(obj caldav.CalendarObject) (source, originUID, hash string) {
+func (c *Client) ExtractSyncerMeta(obj caldav.CalendarObject) (source, originUID, hash string) {
 	for _, ev := range obj.Data.Children {
 		if ev.Name != ical.CompEvent {
 			continue
@@ -185,10 +185,7 @@ func (c *Client) extractSyncerMeta(obj caldav.CalendarObject) (source, originUID
 // propfindObjectPaths lists the paths of all .ics objects in the calendar via PROPFIND Depth:1.
 // Requesting only DAV:getetag keeps the response small and works on every server we've tested.
 func (c *Client) propfindObjectPaths(ctx context.Context) ([]string, error) {
-	fullURL, err := url.Parse(c.baseURL)
-	if err != nil {
-		return nil, fmt.Errorf("parsing base URL: %w", err)
-	}
+	fullURL, _ := url.Parse(c.baseURL)
 	fullURL.Path = c.calendarURL
 
 	body := `<?xml version="1.0" encoding="UTF-8"?>
@@ -211,7 +208,7 @@ func (c *Client) propfindObjectPaths(ctx context.Context) ([]string, error) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	if resp.StatusCode != 207 {
+	if resp.StatusCode != http.StatusMultiStatus {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		return nil, fmt.Errorf("PROPFIND returned %d: %s", resp.StatusCode, b)
 	}
@@ -291,7 +288,7 @@ func (c *Client) Inspect(logger *slog.Logger) error {
 
 	owned := 0
 	for _, obj := range objects {
-		source, originUID, hash := c.extractSyncerMeta(obj)
+		source, originUID, hash := c.ExtractSyncerMeta(obj)
 		if source == "" {
 			logger.Info("  NOT owned by calsyncer", "path", obj.Path)
 		} else {

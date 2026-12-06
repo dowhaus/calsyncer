@@ -2,17 +2,16 @@ package syncer_test
 
 import (
 	"context"
-	"fmt"
-	"io"
+	"errors"
 	"log/slog"
 	"testing"
 	"time"
 
+	"github.com/dowhaus/calsyncer/internal/caldav"
+	"github.com/dowhaus/calsyncer/internal/config"
+	"github.com/dowhaus/calsyncer/internal/ical"
+	"github.com/dowhaus/calsyncer/internal/syncer"
 	goical "github.com/emersion/go-ical"
-	"github.com/jdow/calsyncer/internal/caldav"
-	"github.com/jdow/calsyncer/internal/config"
-	"github.com/jdow/calsyncer/internal/ical"
-	"github.com/jdow/calsyncer/internal/syncer"
 )
 
 // --- Mock types ---
@@ -68,7 +67,10 @@ func (m *mockFetcher) FetchEventGroups(_ string) (map[string]*ical.EventGroup, e
 
 // --- Helpers ---
 
-func makeGroup(uid, summary, dtstart, dtend string) *ical.EventGroup {
+func makeGroup(summary string) *ical.EventGroup {
+	const uid = "uid1"
+	const dtstart = "20240115T090000Z"
+	const dtend = "20240115T100000Z"
 	ev := goical.NewComponent(goical.CompEvent)
 	ev.Props.SetText(goical.PropUID, uid)
 	ev.Props.SetText(goical.PropSummary, summary)
@@ -103,13 +105,13 @@ func makeTimedGroup(uid, summary string, dtstart, dtend time.Time) *ical.EventGr
 }
 
 func discardLogger() *slog.Logger {
-	return slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	return slog.New(slog.DiscardHandler)
 }
 
 // --- Tests ---
 
 func TestSyncer_CreateNew(t *testing.T) {
-	g := makeGroup("uid1", "Test Event", "20240115T090000Z", "20240115T100000Z")
+	g := makeGroup("Test Event")
 
 	dest := &mockCalDAVClient{
 		calURL:  "/calendars/user/main/",
@@ -146,7 +148,7 @@ func TestSyncer_CreateNew(t *testing.T) {
 }
 
 func TestSyncer_SkipUnchanged(t *testing.T) {
-	g := makeGroup("uid1", "Test Event", "20240115T090000Z", "20240115T100000Z")
+	g := makeGroup("Test Event")
 	hash := ical.HashGroup(g)
 	key := "src1|" + g.Key
 
@@ -190,7 +192,7 @@ func TestSyncer_SkipUnchanged(t *testing.T) {
 }
 
 func TestSyncer_UpdateChanged(t *testing.T) {
-	g := makeGroup("uid1", "Test Event", "20240115T090000Z", "20240115T100000Z")
+	g := makeGroup("Test Event")
 	key := "src1|" + g.Key
 
 	dest := &mockCalDAVClient{
@@ -279,7 +281,7 @@ func TestSyncer_DeleteRemoved(t *testing.T) {
 }
 
 func TestSyncer_DryRun(t *testing.T) {
-	g := makeGroup("uid1", "Test Event", "20240115T090000Z", "20240115T100000Z")
+	g := makeGroup("Test Event")
 	existingKey := "src1|uid2:20240115T090000Z"
 
 	dest := &mockCalDAVClient{
@@ -326,7 +328,7 @@ func TestSyncer_DryRun(t *testing.T) {
 }
 
 func TestSyncer_TransformSkip(t *testing.T) {
-	g := makeGroup("uid1", "Skip Me", "20240115T090000Z", "20240115T100000Z")
+	g := makeGroup("Skip Me")
 
 	dest := &mockCalDAVClient{
 		calURL:  "/calendars/user/main/",
@@ -569,7 +571,7 @@ func TestSyncer_IgnoreAllDayBusy_FlagOffStillSyncs(t *testing.T) {
 
 func TestSyncer_SingleCalendarFilter(t *testing.T) {
 	// WithSingleCalendar("src1") — src2 source should be skipped entirely
-	g := makeGroup("uid1", "Test Event", "20240115T090000Z", "20240115T100000Z")
+	g := makeGroup("Test Event")
 
 	dest := &mockCalDAVClient{
 		calURL:  "/calendars/user/main/",
@@ -608,7 +610,7 @@ func TestSyncer_SingleCalendarFilter(t *testing.T) {
 }
 
 func TestSyncer_TransformSetSummary(t *testing.T) {
-	g := makeGroup("uid1", "Old Name", "20240115T090000Z", "20240115T100000Z")
+	g := makeGroup("Old Name")
 
 	dest := &mockCalDAVClient{
 		calURL:  "/calendars/user/main/",
@@ -655,7 +657,7 @@ func TestSyncer_FetcherError(t *testing.T) {
 		calURL:  "/calendars/user/main/",
 		objects: map[string]*caldav.SyncedObject{},
 	}
-	fetcher := &mockFetcher{err: fmt.Errorf("fetch failed")}
+	fetcher := &mockFetcher{err: errors.New("fetch failed")}
 	cfg := &config.Config{
 		Sources: []config.SourceConfig{{Name: "src1", Type: "ical", URL: "http://example.com/cal.ics"}},
 	}
@@ -682,12 +684,12 @@ func TestSyncer_FetcherError(t *testing.T) {
 }
 
 func TestSyncer_FetchSyncedObjectsError(t *testing.T) {
-	g := makeGroup("uid1", "Test Event", "20240115T090000Z", "20240115T100000Z")
+	g := makeGroup("Test Event")
 
 	dest := &mockCalDAVClient{
 		calURL:     "/calendars/user/main/",
 		objects:    map[string]*caldav.SyncedObject{},
-		fetchError: fmt.Errorf("dest unavailable"),
+		fetchError: errors.New("dest unavailable"),
 	}
 	fetcher := &mockFetcher{
 		groups: map[string]*ical.EventGroup{g.Key: g},
@@ -715,7 +717,7 @@ func TestSyncer_FetchSyncedObjectsError(t *testing.T) {
 
 func TestSyncer_TransformWhenSummaryContains_NoMatch(t *testing.T) {
 	// WhenSummaryContains doesn't match → transform is skipped, event is synced normally
-	g := makeGroup("uid1", "Unrelated Event", "20240115T090000Z", "20240115T100000Z")
+	g := makeGroup("Unrelated Event")
 
 	dest := &mockCalDAVClient{
 		calURL:  "/calendars/user/main/",
@@ -759,11 +761,11 @@ func TestSyncer_TransformWhenSummaryContains_NoMatch(t *testing.T) {
 
 func TestSyncer_PutCreateError(t *testing.T) {
 	// Put error on create should be logged but not fatal
-	g := makeGroup("uid1", "New Event", "20240115T090000Z", "20240115T100000Z")
+	g := makeGroup("New Event")
 	dest := &mockCalDAVClient{
 		calURL:   "/calendars/user/main/",
 		objects:  map[string]*caldav.SyncedObject{},
-		putError: fmt.Errorf("server error"),
+		putError: errors.New("server error"),
 	}
 	fetcher := &mockFetcher{groups: map[string]*ical.EventGroup{g.Key: g}}
 	cfg := &config.Config{
@@ -780,14 +782,14 @@ func TestSyncer_PutCreateError(t *testing.T) {
 
 func TestSyncer_PutUpdateError(t *testing.T) {
 	// Put error on update should be logged but not fatal
-	g := makeGroup("uid1", "Existing Event", "20240115T090000Z", "20240115T100000Z")
+	g := makeGroup("Existing Event")
 	key := "src1|" + g.Key
 	dest := &mockCalDAVClient{
 		calURL: "/calendars/user/main/",
 		objects: map[string]*caldav.SyncedObject{
 			key: {Path: "/cal/ev.ics", SourceName: "src1", OriginUID: g.Key, Hash: "oldhash"},
 		},
-		putError: fmt.Errorf("server error"),
+		putError: errors.New("server error"),
 	}
 	fetcher := &mockFetcher{groups: map[string]*ical.EventGroup{g.Key: g}}
 	cfg := &config.Config{
@@ -810,7 +812,7 @@ func TestSyncer_DeleteError(t *testing.T) {
 		objects: map[string]*caldav.SyncedObject{
 			key: {Path: "/cal/ev.ics", SourceName: "src1", OriginUID: "uid1:20240115T090000Z", Hash: "h"},
 		},
-		deleteError: fmt.Errorf("delete failed"),
+		deleteError: errors.New("delete failed"),
 	}
 	fetcher := &mockFetcher{groups: map[string]*ical.EventGroup{}}
 	cfg := &config.Config{
@@ -827,7 +829,7 @@ func TestSyncer_DeleteError(t *testing.T) {
 
 func TestSyncer_TransformWhenSummary_NoMatch(t *testing.T) {
 	// WhenSummary set but doesn't match → transform skipped, event synced normally
-	g := makeGroup("uid1", "Different Name", "20240115T090000Z", "20240115T100000Z")
+	g := makeGroup("Different Name")
 	dest := &mockCalDAVClient{calURL: "/cal/", objects: map[string]*caldav.SyncedObject{}}
 	fetcher := &mockFetcher{groups: map[string]*ical.EventGroup{g.Key: g}}
 	cfg := &config.Config{
@@ -885,5 +887,29 @@ func TestSyncer_MultiDaySplit(t *testing.T) {
 
 	if len(dest.puts) != 3 {
 		t.Errorf("three-day split: expected 3 Puts, got %d", len(dest.puts))
+	}
+}
+
+func TestSyncer_InvalidTimezone(t *testing.T) {
+	dest := &mockCalDAVClient{calURL: "/calendars/user/main/"}
+	fetcher := &mockFetcher{groups: map[string]*ical.EventGroup{}}
+	cfg := &config.Config{
+		Timezone: "Invalid/Timezone",
+		Sources:  []config.SourceConfig{{Name: "src1", Type: "ical", URL: "http://x"}},
+	}
+	s, err := syncer.NewSyncer(
+		syncer.WithCalDAVClient(dest),
+		syncer.WithICalFetcher(fetcher),
+		syncer.WithConfig(cfg),
+		syncer.WithLogger(discardLogger()),
+	)
+	if err != nil {
+		t.Fatalf("NewSyncer: %v", err)
+	}
+	if err := s.Run(); err != nil {
+		t.Fatalf("Run should log source error and continue: %v", err)
+	}
+	if s.Created != 0 {
+		t.Errorf("expected 0 created events, got %d", s.Created)
 	}
 }

@@ -1,14 +1,18 @@
-// Package config loads and validates the JSON configuration file.
+// Package config loads and validates the application configuration.
 package config
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"time"
+
+	"github.com/dowhaus/appconf"
+	"github.com/dowhaus/sets"
 )
 
-// Config is the top-level structure of config.json.
+// Config is the top-level configuration structure.
 type Config struct {
 	Destination DestinationConfig `json:"destination"`
 	Sources     []SourceConfig    `json:"sources"`
@@ -63,16 +67,45 @@ type TransformConfig struct {
 	Skip                bool   `json:"skip,omitempty"`                // drop the event entirely
 }
 
-// LoadConfig reads, parses, and validates the JSON config file at path.
+// LoadConfig reads, parses, and validates the config file at path via appconf.
 func LoadConfig(path string) (*Config, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
+	appCfg := appconf.New(appconf.WithEnvPrefix("CALSYNCER"))
+	if err := appCfg.LoadFile(path); err != nil {
 		return nil, fmt.Errorf("reading config file: %w", err)
 	}
+	return FromAppConf(appCfg)
+}
 
-	var cfg Config
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		return nil, fmt.Errorf("parsing config file: %w", err)
+// FromAppConf unmarshals and validates Config from an appconf.Config instance.
+func FromAppConf(appCfg *appconf.Config) (*Config, error) {
+	if appCfg == nil {
+		return nil, errors.New("appconf config is required")
+	}
+
+	cfg := Config{
+		Destination: DestinationConfig{
+			URL:          appCfg.GetString("destination.url"),
+			Username:     appCfg.GetString("destination.username"),
+			Password:     appCfg.GetString("destination.password"),
+			CalendarName: appCfg.GetString("destination.calendarName"),
+		},
+		Timezone: appCfg.GetString("timezone"),
+	}
+
+	if raw, ok := appCfg.Get("sources"); ok && raw != nil {
+		var data []byte
+		if str, isStr := raw.(string); isStr {
+			data = []byte(str)
+		} else {
+			var err error
+			data, err = json.Marshal(raw)
+			if err != nil {
+				return nil, fmt.Errorf("encoding sources config: %w", err)
+			}
+		}
+		if err := json.Unmarshal(data, &cfg.Sources); err != nil {
+			return nil, fmt.Errorf("parsing sources config: %w", err)
+		}
 	}
 
 	if err := cfg.validate(); err != nil {
@@ -80,6 +113,24 @@ func LoadConfig(path string) (*Config, error) {
 	}
 
 	return &cfg, nil
+}
+
+// LoadFromAppConfOrFile loads fallbackPath into appCfg when no --config file
+// or destination.url is already set, then unmarshals and validates Config.
+func LoadFromAppConfOrFile(appCfg *appconf.Config, fallbackPath string) (*Config, error) {
+	if appCfg == nil {
+		return nil, errors.New("appconf config is required")
+	}
+
+	if fallbackPath != "" && appCfg.GetString("config") == "" && appCfg.GetString("destination.url") == "" {
+		if _, err := os.Stat(fallbackPath); err == nil {
+			if err := appCfg.LoadFile(fallbackPath); err != nil {
+				return nil, fmt.Errorf("reading config file: %w", err)
+			}
+		}
+	}
+
+	return FromAppConf(appCfg)
 }
 
 // Location returns the timezone to use for calendar day-boundary calculations.
@@ -98,16 +149,16 @@ func (c *Config) Location() (*time.Location, error) {
 func (c *Config) validate() error {
 	d := c.Destination
 	if d.URL == "" {
-		return fmt.Errorf("destination.url is required")
+		return errors.New("destination.url is required")
 	}
 	if d.Username == "" {
-		return fmt.Errorf("destination.username is required")
+		return errors.New("destination.username is required")
 	}
 	if d.Password == "" {
-		return fmt.Errorf("destination.password is required")
+		return errors.New("destination.password is required")
 	}
 	if d.CalendarName == "" {
-		return fmt.Errorf("destination.calendarName is required")
+		return errors.New("destination.calendarName is required")
 	}
 
 	if c.Timezone != "" {
@@ -116,15 +167,15 @@ func (c *Config) validate() error {
 		}
 	}
 
-	names := make(map[string]bool)
+	names := sets.New[string]()
 	for i, s := range c.Sources {
 		if s.Name == "" {
 			return fmt.Errorf("sources[%d].name is required", i)
 		}
-		if names[s.Name] {
+		if names.Contains(s.Name) {
 			return fmt.Errorf("sources[%d].name %q is duplicated", i, s.Name)
 		}
-		names[s.Name] = true
+		names.Add(s.Name)
 
 		if s.Type != "ical" {
 			return fmt.Errorf("sources[%d] (%s): unsupported type %q (only \"ical\" is supported)", i, s.Name, s.Type)
