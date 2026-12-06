@@ -884,8 +884,8 @@ func TestFetchSyncedObjects_NetworkAndXMLErrors(t *testing.T) {
 	}
 
 	// Nil context error from NewRequestWithContext
-	//nolint:staticcheck // intentionally testing nil context error path
-	if _, err := cClosed.FetchSyncedObjects(nil, ""); err == nil {
+	var nilCtx context.Context
+	if _, err := cClosed.FetchSyncedObjects(nilCtx, ""); err == nil {
 		t.Fatal("expected error for nil context")
 	}
 }
