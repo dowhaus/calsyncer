@@ -4,11 +4,11 @@ import (
 	"path"
 	"time"
 
+	"github.com/dowhaus/calsyncer/internal/caldav"
+	"github.com/dowhaus/calsyncer/internal/config"
+	"github.com/dowhaus/calsyncer/internal/ical"
 	goical "github.com/emersion/go-ical"
 	"github.com/google/uuid"
-	"github.com/jdow/calsyncer/internal/caldav"
-	"github.com/jdow/calsyncer/internal/config"
-	"github.com/jdow/calsyncer/internal/ical"
 )
 
 // BuildDestObject builds the VCALENDAR to write to the destination for group.

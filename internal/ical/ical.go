@@ -3,6 +3,7 @@ package ical
 
 import (
 	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"sort"
 	"strconv"
@@ -75,7 +76,7 @@ func HashGroup(g *EventGroup) string {
 	}
 
 	h := sha256.Sum256([]byte(sb.String()))
-	return fmt.Sprintf("%x", h[:8])
+	return hex.EncodeToString(h[:8])
 }
 
 var hashedProps = []string{

@@ -4,15 +4,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dowhaus/calsyncer/internal/caldav"
+	"github.com/dowhaus/calsyncer/internal/config"
+	"github.com/dowhaus/calsyncer/internal/ical"
+	"github.com/dowhaus/calsyncer/internal/syncer"
 	goical "github.com/emersion/go-ical"
-	"github.com/jdow/calsyncer/internal/caldav"
-	"github.com/jdow/calsyncer/internal/config"
-	"github.com/jdow/calsyncer/internal/ical"
-	"github.com/jdow/calsyncer/internal/syncer"
 )
 
 func TestBuildDestObject_NewPath(t *testing.T) {
-	g := makeGroup("uid1", "Test Event", "20240115T090000Z", "20240115T100000Z")
+	g := makeGroup("Test Event")
 	src := config.SourceConfig{Name: "src1", Type: "ical", URL: "http://x"}
 
 	cal, objPath := syncer.BuildDestObject(src, g, "hash1", nil, "/calendars/user/main/")
@@ -48,7 +48,7 @@ func TestBuildDestObject_NewPath(t *testing.T) {
 }
 
 func TestBuildDestObject_ExistingPath(t *testing.T) {
-	g := makeGroup("uid1", "Test Event", "20240115T090000Z", "20240115T100000Z")
+	g := makeGroup("Test Event")
 	src := config.SourceConfig{Name: "src1", Type: "ical", URL: "http://x"}
 	existing := &caldav.SyncedObject{
 		Path: "/calendars/user/main/existing.ics",
@@ -63,7 +63,7 @@ func TestBuildDestObject_ExistingPath(t *testing.T) {
 }
 
 func TestBuildDestObject_DeterministicUID(t *testing.T) {
-	g := makeGroup("uid1", "Test Event", "20240115T090000Z", "20240115T100000Z")
+	g := makeGroup("Test Event")
 	src := config.SourceConfig{Name: "src1", Type: "ical", URL: "http://x"}
 
 	cal1, _ := syncer.BuildDestObject(src, g, "hash1", nil, "/cal/")
@@ -77,7 +77,7 @@ func TestBuildDestObject_DeterministicUID(t *testing.T) {
 }
 
 func TestBuildDestObject_WithEmoji(t *testing.T) {
-	g := makeGroup("uid1", "Meeting", "20240115T090000Z", "20240115T100000Z")
+	g := makeGroup("Meeting")
 	src := config.SourceConfig{Name: "src1", Type: "ical", URL: "http://x", Emoji: "🔴"}
 
 	cal, _ := syncer.BuildDestObject(src, g, "hash1", nil, "/cal/")
@@ -89,7 +89,7 @@ func TestBuildDestObject_WithEmoji(t *testing.T) {
 }
 
 func TestBuildDestObject_WithExceptions(t *testing.T) {
-	g := makeGroup("uid1", "Recurring", "20240115T090000Z", "20240115T100000Z")
+	g := makeGroup("Recurring")
 	ex := goical.NewComponent(goical.CompEvent)
 	ex.Props.SetText(goical.PropUID, "uid1")
 	ex.Props.SetText(goical.PropSummary, "Exception")
@@ -109,7 +109,7 @@ func TestBuildDestObject_WithExceptions(t *testing.T) {
 
 func TestBuildDestObject_EnsuresDTSTAMP(t *testing.T) {
 	// Event with no DTSTAMP — should get one added
-	g := makeGroup("uid1", "No DTSTAMP", "20240115T090000Z", "20240115T100000Z")
+	g := makeGroup("No DTSTAMP")
 	src := config.SourceConfig{Name: "src1", Type: "ical", URL: "http://x"}
 
 	cal, _ := syncer.BuildDestObject(src, g, "hash1", nil, "/cal/")
@@ -122,7 +122,7 @@ func TestBuildDestObject_EnsuresDTSTAMP(t *testing.T) {
 
 func TestBuildDestObject_PreservesDTSTAMP(t *testing.T) {
 	// Event with an existing DTSTAMP — should be preserved
-	g := makeGroup("uid1", "Has DTSTAMP", "20240115T090000Z", "20240115T100000Z")
+	g := makeGroup("Has DTSTAMP")
 	existingStamp := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 	p := goical.NewProp(goical.PropDateTimeStamp)
 	p.SetDateTime(existingStamp)
@@ -141,5 +141,23 @@ func TestBuildDestObject_PreservesDTSTAMP(t *testing.T) {
 	}
 	if !got.Equal(existingStamp) {
 		t.Errorf("DTSTAMP changed: got %v, want %v", got, existingStamp)
+	}
+}
+
+func TestBuildDestObject_DropsDurationWhenDTEndPresent(t *testing.T) {
+	g := makeGroup("Both DTEND and DURATION")
+	durProp := goical.NewProp(goical.PropDuration)
+	durProp.Value = "PT1H"
+	g.Parent.Props[goical.PropDuration] = []goical.Prop{*durProp}
+
+	src := config.SourceConfig{Name: "src1", Type: "ical", URL: "http://x"}
+	cal, _ := syncer.BuildDestObject(src, g, "hash1", nil, "/cal/")
+
+	ev := cal.Children[0]
+	if ev.Props.Get(goical.PropDateTimeEnd) == nil {
+		t.Error("expected DTEND to be preserved")
+	}
+	if ev.Props.Get(goical.PropDuration) != nil {
+		t.Error("expected DURATION to be removed when DTEND is present")
 	}
 }

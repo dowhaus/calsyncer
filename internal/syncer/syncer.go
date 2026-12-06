@@ -8,10 +8,11 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/dowhaus/calsyncer/internal/caldav"
+	"github.com/dowhaus/calsyncer/internal/config"
+	"github.com/dowhaus/calsyncer/internal/ical"
+	"github.com/dowhaus/sets"
 	goical "github.com/emersion/go-ical"
-	"github.com/jdow/calsyncer/internal/caldav"
-	"github.com/jdow/calsyncer/internal/config"
-	"github.com/jdow/calsyncer/internal/ical"
 )
 
 // CalDAVClient is the interface the syncer uses to read from and write to the destination calendar.
@@ -190,14 +191,14 @@ func (s *Syncer) syncSource(ctx context.Context, src config.SourceConfig) error 
 	}
 	logger.Info("existing synced objects", "count", len(existing))
 
-	seen := make(map[string]bool)
+	seen := sets.New[string]()
 
 	for _, kg := range kept {
 		if kg.modified {
 			stats.TransformEdit++
 		}
 
-		seen[kg.key] = true
+		seen.Add(kg.key)
 
 		hash := ical.HashGroup(kg.group)
 		obj, exists := existing[kg.key]
@@ -238,7 +239,7 @@ func (s *Syncer) syncSource(ctx context.Context, src config.SourceConfig) error 
 
 	// Delete destination objects that are no longer in the source feed.
 	for key, obj := range existing {
-		if seen[key] {
+		if seen.Contains(key) {
 			continue
 		}
 		logger.Info("deleting removed event",

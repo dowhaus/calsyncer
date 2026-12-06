@@ -1,0 +1,29 @@
+name: Release Please
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: write
+  packages: write
+
+jobs:
+  release-please:
+    uses: dowhaus/.github/.github/workflows/release-please.yml@main
+
+  binaries:
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
+    uses: dowhaus/.github/.github/workflows/go-release.yml@main
+    with:
+      binary-name: calsyncer
+      tag: ${{ needs.release-please.outputs.tag_name }}
+
+  docker:
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
+    uses: dowhaus/.github/.github/workflows/docker.yml@main
+    with:
+      tag: ${{ needs.release-please.outputs.tag_name }}

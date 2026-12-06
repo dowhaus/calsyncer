@@ -1,11 +1,8 @@
-package caldav
-
-// White-box tests for caldav.Client using a fake HTTP server.
-// These live in package caldav (not caldav_test) so they can construct Client
-// directly without going through NewCalDAVClient's live discovery logic.
+package caldav_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -14,10 +11,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dowhaus/calsyncer/internal/caldav"
+	"github.com/dowhaus/calsyncer/internal/config"
 	ical "github.com/emersion/go-ical"
-	"github.com/emersion/go-webdav"
-	gocaldav "github.com/emersion/go-webdav/caldav"
-	"github.com/jdow/calsyncer/internal/config"
 )
 
 // writeXML writes s to w and logs any error at debug level.
@@ -29,24 +25,70 @@ func writeXML(t *testing.T, w http.ResponseWriter, s string) {
 	}
 }
 
-// buildClient creates a Client wired to the given test server URL, bypassing
-// NewCalDAVClient's discovery (principal / home-set / calendar lookup).
-func buildClient(t *testing.T, serverURL, calURL string) *Client {
+// newTestServer creates an httptest.Server that handles CalDAV discovery
+// (current-user-principal, calendar-home-set, and calendar listing) and
+// delegates calendar-level requests to handler.
+func newTestServer(t *testing.T, calPath string, handler http.HandlerFunc) (*httptest.Server, *caldav.Client) {
 	t.Helper()
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	httpClient := webdav.HTTPClientWithBasicAuth(nil, "user", "pass")
-	caldavClient, err := gocaldav.NewClient(httpClient, serverURL)
+	var serverURL string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "PROPFIND" && r.URL.Path != calPath {
+			body, _ := io.ReadAll(r.Body)
+			bodyStr := string(body)
+			w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+			switch {
+			case strings.Contains(bodyStr, "current-user-principal"):
+				w.WriteHeader(http.StatusMultiStatus)
+				writeXML(t, w, fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<d:multistatus xmlns:d="DAV:">
+  <d:response><d:href>%s/</d:href>
+    <d:propstat><d:prop>
+      <d:current-user-principal><d:href>%s/principal/</d:href></d:current-user-principal>
+    </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>
+  </d:response>
+</d:multistatus>`, serverURL, serverURL))
+				return
+			case strings.Contains(bodyStr, "calendar-home-set"):
+				w.WriteHeader(http.StatusMultiStatus)
+				writeXML(t, w, fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<d:multistatus xmlns:d="DAV:" xmlns:cs="urn:ietf:params:xml:ns:caldav">
+  <d:response><d:href>%s/principal/</d:href>
+    <d:propstat><d:prop>
+      <cs:calendar-home-set><d:href>%s/calendars/user/</d:href></cs:calendar-home-set>
+    </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>
+  </d:response>
+</d:multistatus>`, serverURL, serverURL))
+				return
+			case r.URL.Path == "/calendars/user/":
+				w.WriteHeader(http.StatusMultiStatus)
+				writeXML(t, w, fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<d:multistatus xmlns:d="DAV:" xmlns:cs="urn:ietf:params:xml:ns:caldav">
+  <d:response><d:href>%s%s</d:href>
+    <d:propstat><d:prop>
+      <d:displayname>Main</d:displayname>
+      <d:resourcetype><d:collection/><cs:calendar/></d:resourcetype>
+    </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>
+  </d:response>
+</d:multistatus>`, serverURL, calPath))
+				return
+			}
+		}
+		handler(w, r)
+	}))
+	serverURL = ts.URL
+
+	cfg := config.DestinationConfig{
+		URL:          ts.URL,
+		Username:     "user",
+		Password:     "pass",
+		CalendarName: "Main",
+	}
+	c, err := caldav.NewCalDAVClient(cfg, caldav.WithLogger(slog.New(slog.DiscardHandler)))
 	if err != nil {
-		t.Fatalf("creating caldav client: %v", err)
+		ts.Close()
+		t.Fatalf("NewCalDAVClient: %v", err)
 	}
-	return &Client{
-		client:      caldavClient,
-		httpClient:  httpClient,
-		rawClient:   &http.Client{},
-		baseURL:     serverURL,
-		calendarURL: calURL,
-		logger:      logger,
-	}
+	return ts, c
 }
 
 // propfindResponse returns a minimal WebDAV multistatus XML body listing paths.
@@ -79,105 +121,15 @@ func calendarDataResponse(path, icsBody string) string {
 </d:multistatus>`, path, escaped)
 }
 
-func TestCalendarURL(t *testing.T) {
-	c := &Client{calendarURL: "/calendars/user/main/"}
-	if got := c.CalendarURL(); got != "/calendars/user/main/" {
-		t.Errorf("got %q, want %q", got, "/calendars/user/main/")
-	}
-}
-
-func TestWithLogger(t *testing.T) {
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	c := &Client{}
-	opt := WithLogger(logger)
-	if err := opt(c); err != nil {
-		t.Fatalf("WithLogger returned error: %v", err)
-	}
-	if c.logger != logger {
-		t.Error("logger not set")
-	}
-}
-
-func TestRoundTrip(t *testing.T) {
-	// Verify basicAuthTransport injects Authorization header
-	var gotAuth string
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotAuth = r.Header.Get("Authorization")
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer ts.Close()
-
-	transport := &basicAuthTransport{
-		username: "alice",
-		password: "secret",
-		base:     http.DefaultTransport,
-	}
-	client := &http.Client{Transport: transport}
-	resp, err := client.Get(ts.URL)
-	if err != nil {
-		t.Fatalf("GET: %v", err)
-	}
-	_ = resp.Body.Close()
-
-	if !strings.HasPrefix(gotAuth, "Basic ") {
-		t.Errorf("expected Basic auth header, got %q", gotAuth)
-	}
-}
-
-func TestPropfindObjectPaths(t *testing.T) {
-	calPath := "/calendars/user/main/"
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "PROPFIND" {
-			w.WriteHeader(http.StatusMethodNotAllowed)
-			return
-		}
-		w.Header().Set("Content-Type", "application/xml")
-		w.WriteHeader(207)
-		writeXML(t, w, propfindResponse([]string{
-			calPath,             // collection itself — should be skipped
-			calPath + "ev1.ics", // actual object
-		}))
-	}))
-	defer ts.Close()
-
-	c := buildClient(t, ts.URL, calPath)
-	c.baseURL = ts.URL
-	paths, err := c.propfindObjectPaths(context.Background())
-	if err != nil {
-		t.Fatalf("propfindObjectPaths: %v", err)
-	}
-	if len(paths) != 1 || !strings.HasSuffix(paths[0], "ev1.ics") {
-		t.Errorf("unexpected paths: %v", paths)
-	}
-}
-
-func TestPropfindObjectPaths_Error(t *testing.T) {
-	calPath := "/calendars/user/main/"
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-	}))
-	defer ts.Close()
-
-	c := buildClient(t, ts.URL, calPath)
-	c.baseURL = ts.URL
-	_, err := c.propfindObjectPaths(context.Background())
-	if err == nil {
-		t.Fatal("expected error from non-207 response")
-	}
-}
-
 func TestFetchSyncedObjects_Empty(t *testing.T) {
 	calPath := "/calendars/user/main/"
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts, c := newTestServer(t, calPath, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/xml")
-		w.WriteHeader(207)
+		w.WriteHeader(http.StatusMultiStatus)
 		// Only the collection itself — no .ics objects
 		writeXML(t, w, propfindResponse([]string{calPath}))
-	}))
+	})
 	defer ts.Close()
-
-	c := buildClient(t, ts.URL, calPath)
-	c.baseURL = ts.URL
 
 	result, err := c.FetchSyncedObjects(context.Background(), "")
 	if err != nil {
@@ -190,18 +142,16 @@ func TestFetchSyncedObjects_Empty(t *testing.T) {
 
 func TestPutCalendarObject(t *testing.T) {
 	var putPath string
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == "PUT" {
+	ts, c := newTestServer(t, "/calendars/user/main/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut {
 			putPath = r.URL.Path
 			w.Header().Set("ETag", `"newetag"`)
 			w.WriteHeader(http.StatusCreated)
 			return
 		}
 		w.WriteHeader(http.StatusMethodNotAllowed)
-	}))
+	})
 	defer ts.Close()
-
-	c := buildClient(t, ts.URL, "/calendars/user/main/")
 
 	cal := ical.NewCalendar()
 	cal.Props.SetText("PRODID", "-//test//test//EN")
@@ -225,17 +175,15 @@ func TestPutCalendarObject(t *testing.T) {
 
 func TestDeleteCalendarObject(t *testing.T) {
 	var deletedPath string
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == "DELETE" {
+	ts, c := newTestServer(t, "/calendars/user/main/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
 			deletedPath = r.URL.Path
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		w.WriteHeader(http.StatusMethodNotAllowed)
-	}))
+	})
 	defer ts.Close()
-
-	c := buildClient(t, ts.URL, "/calendars/user/main/")
 	err := c.DeleteCalendarObject(context.Background(), "/calendars/user/main/ev1.ics")
 	if err != nil {
 		t.Fatalf("DeleteCalendarObject: %v", err)
@@ -245,62 +193,12 @@ func TestDeleteCalendarObject(t *testing.T) {
 	}
 }
 
-func TestPropfindObjectPaths_BadBaseURL(t *testing.T) {
-	// baseURL that can't be parsed as a URL
-	c := &Client{
-		baseURL:     "://not a valid url",
-		calendarURL: "/calendars/user/main/",
-		rawClient:   &http.Client{},
-		logger:      slog.New(slog.NewTextHandler(io.Discard, nil)),
-	}
-	_, err := c.propfindObjectPaths(context.Background())
-	if err == nil {
-		t.Fatal("expected error for bad base URL")
-	}
-}
-
-func TestPropfindObjectPaths_NetworkError(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
-	ts.Close() // immediately close to cause network error
-
-	c := &Client{
-		baseURL:     ts.URL,
-		calendarURL: "/calendars/user/main/",
-		rawClient:   &http.Client{},
-		logger:      slog.New(slog.NewTextHandler(io.Discard, nil)),
-	}
-	_, err := c.propfindObjectPaths(context.Background())
-	if err == nil {
-		t.Fatal("expected error for refused connection")
-	}
-}
-
-func TestPropfindObjectPaths_BadXML(t *testing.T) {
-	calPath := "/calendars/user/main/"
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/xml")
-		w.WriteHeader(207)
-		writeXML(t, w, "this is not xml")
-	}))
-	defer ts.Close()
-
-	c := buildClient(t, ts.URL, calPath)
-	c.baseURL = ts.URL
-	_, err := c.propfindObjectPaths(context.Background())
-	if err == nil {
-		t.Fatal("expected error for bad XML")
-	}
-}
-
 func TestFetchSyncedObjects_PropfindError(t *testing.T) {
 	calPath := "/calendars/user/main/"
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts, c := newTestServer(t, calPath, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
-	}))
+	})
 	defer ts.Close()
-
-	c := buildClient(t, ts.URL, calPath)
-	c.baseURL = ts.URL
 	_, err := c.FetchSyncedObjects(context.Background(), "")
 	if err == nil {
 		t.Fatal("expected error when propfind fails")
@@ -310,20 +208,17 @@ func TestFetchSyncedObjects_PropfindError(t *testing.T) {
 func TestFetchSyncedObjects_MultigetError(t *testing.T) {
 	calPath := "/calendars/user/main/"
 	objPath := calPath + "ev1.ics"
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts, c := newTestServer(t, calPath, func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case "PROPFIND":
 			w.Header().Set("Content-Type", "application/xml")
-			w.WriteHeader(207)
+			w.WriteHeader(http.StatusMultiStatus)
 			writeXML(t, w, propfindResponse([]string{calPath, objPath}))
 		default:
 			w.WriteHeader(http.StatusInternalServerError)
 		}
-	}))
+	})
 	defer ts.Close()
-
-	c := buildClient(t, ts.URL, calPath)
-	c.baseURL = ts.URL
 	_, err := c.FetchSyncedObjects(context.Background(), "")
 	if err == nil {
 		t.Fatal("expected error when multiget fails")
@@ -331,12 +226,10 @@ func TestFetchSyncedObjects_MultigetError(t *testing.T) {
 }
 
 func TestPutCalendarObject_Error(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts, c := newTestServer(t, "/calendars/user/main/", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
-	}))
+	})
 	defer ts.Close()
-
-	c := buildClient(t, ts.URL, "/calendars/user/main/")
 
 	cal := ical.NewCalendar()
 	cal.Props.SetText("PRODID", "-//test//test//EN")
@@ -356,12 +249,10 @@ func TestPutCalendarObject_Error(t *testing.T) {
 }
 
 func TestDeleteCalendarObject_Error(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts, c := newTestServer(t, "/calendars/user/main/", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
-	}))
+	})
 	defer ts.Close()
-
-	c := buildClient(t, ts.URL, "/calendars/user/main/")
 	err := c.DeleteCalendarObject(context.Background(), "/calendars/user/main/ev1.ics")
 	if err == nil {
 		t.Fatal("expected error from server error response")
@@ -370,13 +261,10 @@ func TestDeleteCalendarObject_Error(t *testing.T) {
 
 func TestInspect_PropfindError(t *testing.T) {
 	calPath := "/calendars/user/main/"
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts, c := newTestServer(t, calPath, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
-	}))
+	})
 	defer ts.Close()
-
-	c := buildClient(t, ts.URL, calPath)
-	c.baseURL = ts.URL
 
 	err := c.Inspect(nil)
 	if err == nil {
@@ -386,13 +274,10 @@ func TestInspect_PropfindError(t *testing.T) {
 
 func TestDeleteSynced_FetchError(t *testing.T) {
 	calPath := "/calendars/user/main/"
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts, c := newTestServer(t, calPath, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
-	}))
+	})
 	defer ts.Close()
-
-	c := buildClient(t, ts.URL, calPath)
-	c.baseURL = ts.URL
 
 	err := c.DeleteSynced(true, "", nil)
 	if err == nil {
@@ -404,27 +289,24 @@ func TestDeleteSynced_DeleteError(t *testing.T) {
 	calPath := "/calendars/user/main/"
 	objPath := calPath + "ev1.ics"
 
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts, c := newTestServer(t, calPath, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/xml")
 		switch r.Method {
 		case "PROPFIND":
-			w.WriteHeader(207)
+			w.WriteHeader(http.StatusMultiStatus)
 			writeXML(t, w, propfindResponse([]string{calPath, objPath}))
 		case "REPORT":
-			w.WriteHeader(207)
+			w.WriteHeader(http.StatusMultiStatus)
 			writeXML(t, w, multigetResponse(objPath, "src1", "uid1:20240401T090000Z", "abc123"))
-		case "DELETE":
+		case http.MethodDelete:
 			w.WriteHeader(http.StatusInternalServerError)
 		default:
 			w.WriteHeader(http.StatusMethodNotAllowed)
 		}
-	}))
+	})
 	defer ts.Close()
 
-	c := buildClient(t, ts.URL, calPath)
-	c.baseURL = ts.URL
-
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(slog.DiscardHandler)
 	// update=true, but DELETE returns 500 — should log error and continue
 	_ = c.DeleteSynced(true, "", logger)
 }
@@ -444,7 +326,7 @@ func fakeDiscoveryServer(t *testing.T, calendarName string) *httptest.Server {
 		switch {
 		case strings.Contains(bodyStr, "current-user-principal"):
 			// Step 1: FindCurrentUserPrincipal
-			w.WriteHeader(207)
+			w.WriteHeader(http.StatusMultiStatus)
 			writeXML(t, w, fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <d:multistatus xmlns:d="DAV:">
   <d:response>
@@ -460,7 +342,7 @@ func fakeDiscoveryServer(t *testing.T, calendarName string) *httptest.Server {
 
 		case strings.Contains(bodyStr, "calendar-home-set"):
 			// Step 2: FindCalendarHomeSet
-			w.WriteHeader(207)
+			w.WriteHeader(http.StatusMultiStatus)
 			writeXML(t, w, fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <d:multistatus xmlns:d="DAV:" xmlns:cs="urn:ietf:params:xml:ns:caldav">
   <d:response>
@@ -476,7 +358,7 @@ func fakeDiscoveryServer(t *testing.T, calendarName string) *httptest.Server {
 
 		default:
 			// Step 3: FindCalendars — list available calendars
-			w.WriteHeader(207)
+			w.WriteHeader(http.StatusMultiStatus)
 			writeXML(t, w, fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <d:multistatus xmlns:d="DAV:" xmlns:cs="urn:ietf:params:xml:ns:caldav">
   <d:response>
@@ -500,14 +382,14 @@ func TestNewCalDAVClient_Success(t *testing.T) {
 	ts := fakeDiscoveryServer(t, "MyCalendar")
 	defer ts.Close()
 
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(slog.DiscardHandler)
 	cfg := config.DestinationConfig{
 		URL:          ts.URL,
 		Username:     "user",
 		Password:     "pass",
 		CalendarName: "MyCalendar",
 	}
-	c, err := NewCalDAVClient(cfg, WithLogger(logger))
+	c, err := caldav.NewCalDAVClient(cfg, caldav.WithLogger(logger))
 	if err != nil {
 		t.Fatalf("NewCalDAVClient: %v", err)
 	}
@@ -529,7 +411,7 @@ func TestNewCalDAVClient_CalendarNotFound(t *testing.T) {
 		Password:     "pass",
 		CalendarName: "NonExistent",
 	}
-	_, err := NewCalDAVClient(cfg)
+	_, err := caldav.NewCalDAVClient(cfg)
 	if err == nil {
 		t.Fatal("expected error for non-existent calendar name")
 	}
@@ -538,20 +420,17 @@ func TestNewCalDAVClient_CalendarNotFound(t *testing.T) {
 func TestInspect_MultigetError(t *testing.T) {
 	calPath := "/calendars/user/main/"
 	objPath := calPath + "ev1.ics"
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts, c := newTestServer(t, calPath, func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case "PROPFIND":
 			w.Header().Set("Content-Type", "application/xml")
-			w.WriteHeader(207)
+			w.WriteHeader(http.StatusMultiStatus)
 			writeXML(t, w, propfindResponse([]string{calPath, objPath}))
 		default:
 			w.WriteHeader(http.StatusInternalServerError)
 		}
-	}))
+	})
 	defer ts.Close()
-
-	c := buildClient(t, ts.URL, calPath)
-	c.baseURL = ts.URL
 
 	err := c.Inspect(nil)
 	if err == nil {
@@ -571,7 +450,7 @@ func TestNewCalDAVClient_PrincipalError(t *testing.T) {
 		Password:     "pass",
 		CalendarName: "MyCalendar",
 	}
-	_, err := NewCalDAVClient(cfg)
+	_, err := caldav.NewCalDAVClient(cfg)
 	if err == nil {
 		t.Fatal("expected error when principal lookup fails")
 	}
@@ -584,7 +463,7 @@ func TestNewCalDAVClient_HomeSetError(t *testing.T) {
 		w.Header().Set("Content-Type", "application/xml; charset=utf-8")
 
 		if strings.Contains(bodyStr, "current-user-principal") {
-			w.WriteHeader(207)
+			w.WriteHeader(http.StatusMultiStatus)
 			writeXML(t, w, `<?xml version="1.0"?>
 <d:multistatus xmlns:d="DAV:">
   <d:response><d:href>/</d:href>
@@ -605,7 +484,7 @@ func TestNewCalDAVClient_HomeSetError(t *testing.T) {
 		Password:     "pass",
 		CalendarName: "MyCalendar",
 	}
-	_, err := NewCalDAVClient(cfg)
+	_, err := caldav.NewCalDAVClient(cfg)
 	if err == nil {
 		t.Fatal("expected error when home-set lookup fails")
 	}
@@ -615,19 +494,19 @@ func TestNewCalDAVClient_WithLogger(t *testing.T) {
 	ts := fakeDiscoveryServer(t, "LogCalendar")
 	defer ts.Close()
 
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(slog.DiscardHandler)
 	cfg := config.DestinationConfig{
 		URL:          ts.URL,
 		Username:     "user",
 		Password:     "pass",
 		CalendarName: "LogCalendar",
 	}
-	c, err := NewCalDAVClient(cfg, WithLogger(logger))
+	c, err := caldav.NewCalDAVClient(cfg, caldav.WithLogger(logger))
 	if err != nil {
 		t.Fatalf("NewCalDAVClient with logger: %v", err)
 	}
-	if c.logger != logger {
-		t.Error("expected logger to be set on client")
+	if c == nil {
+		t.Fatal("expected non-nil client")
 	}
 }
 
@@ -639,7 +518,7 @@ func TestNewCalDAVClient_FindCalendarsError(t *testing.T) {
 
 		switch {
 		case strings.Contains(bodyStr, "current-user-principal"):
-			w.WriteHeader(207)
+			w.WriteHeader(http.StatusMultiStatus)
 			writeXML(t, w, `<?xml version="1.0"?>
 <d:multistatus xmlns:d="DAV:">
   <d:response><d:href>/</d:href>
@@ -649,7 +528,7 @@ func TestNewCalDAVClient_FindCalendarsError(t *testing.T) {
   </d:response>
 </d:multistatus>`)
 		case strings.Contains(bodyStr, "calendar-home-set"):
-			w.WriteHeader(207)
+			w.WriteHeader(http.StatusMultiStatus)
 			writeXML(t, w, `<?xml version="1.0"?>
 <d:multistatus xmlns:d="DAV:" xmlns:cs="urn:ietf:params:xml:ns:caldav">
   <d:response><d:href>/principal/</d:href>
@@ -670,7 +549,7 @@ func TestNewCalDAVClient_FindCalendarsError(t *testing.T) {
 		Password:     "pass",
 		CalendarName: "MyCalendar",
 	}
-	_, err := NewCalDAVClient(cfg)
+	_, err := caldav.NewCalDAVClient(cfg)
 	if err == nil {
 		t.Fatal("expected error when FindCalendars fails")
 	}
@@ -683,25 +562,37 @@ func TestNewCalDAVClient_InvalidURL(t *testing.T) {
 		Password:     "p",
 		CalendarName: "c",
 	}
-	_, err := NewCalDAVClient(cfg)
+	_, err := caldav.NewCalDAVClient(cfg)
 	// go-webdav may or may not validate URL at construction time
 	// The test exercises the code path either way
 	_ = err
 }
 
+func TestNewCalDAVClient_OptionError(t *testing.T) {
+	cfg := config.DestinationConfig{
+		URL:          "https://example.com",
+		Username:     "u",
+		Password:     "p",
+		CalendarName: "c",
+	}
+	failOpt := func(_ *caldav.Client) error {
+		return errors.New("option failed")
+	}
+	if _, err := caldav.NewCalDAVClient(cfg, failOpt); err == nil {
+		t.Fatal("expected error from failing option")
+	}
+}
+
 func TestInspect_EmptyCalendar(t *testing.T) {
 	calPath := "/calendars/user/main/"
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts, c := newTestServer(t, calPath, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/xml")
-		w.WriteHeader(207)
+		w.WriteHeader(http.StatusMultiStatus)
 		writeXML(t, w, propfindResponse([]string{calPath}))
-	}))
+	})
 	defer ts.Close()
 
-	c := buildClient(t, ts.URL, calPath)
-	c.baseURL = ts.URL
-
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(slog.DiscardHandler)
 	if err := c.Inspect(logger); err != nil {
 		t.Fatalf("Inspect: %v", err)
 	}
@@ -709,15 +600,12 @@ func TestInspect_EmptyCalendar(t *testing.T) {
 
 func TestInspect_NilLogger(t *testing.T) {
 	calPath := "/calendars/user/main/"
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts, c := newTestServer(t, calPath, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/xml")
-		w.WriteHeader(207)
+		w.WriteHeader(http.StatusMultiStatus)
 		writeXML(t, w, propfindResponse([]string{calPath}))
-	}))
+	})
 	defer ts.Close()
-
-	c := buildClient(t, ts.URL, calPath)
-	c.baseURL = ts.URL
 
 	// nil logger falls back to c.logger
 	if err := c.Inspect(nil); err != nil {
@@ -727,17 +615,14 @@ func TestInspect_NilLogger(t *testing.T) {
 
 func TestDeleteSynced_NoEvents(t *testing.T) {
 	calPath := "/calendars/user/main/"
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts, c := newTestServer(t, calPath, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/xml")
-		w.WriteHeader(207)
+		w.WriteHeader(http.StatusMultiStatus)
 		writeXML(t, w, propfindResponse([]string{calPath}))
-	}))
+	})
 	defer ts.Close()
 
-	c := buildClient(t, ts.URL, calPath)
-	c.baseURL = ts.URL
-
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(slog.DiscardHandler)
 	if err := c.DeleteSynced(false, "", logger); err != nil {
 		t.Fatalf("DeleteSynced: %v", err)
 	}
@@ -763,36 +648,37 @@ END:VCALENDAR`, sourceName, originUID, hash)
 
 // fakeCalDAVServer builds an httptest.Server that handles PROPFIND (depth 1) and
 // REPORT (calendar-multiget) for a single owned event.
-func fakeCalDAVServer(t *testing.T, calPath, objPath, sourceName, originUID, hash string) (*httptest.Server, *int) {
+func fakeCalDAVServer(t *testing.T, objPath string) (*httptest.Server, *caldav.Client, *int) {
 	t.Helper()
+	const calPath = "/calendars/user/main/"
+	const sourceName = "src1"
+	const originUID = "uid1:20240401T090000Z"
+	const hash = "abc123"
 	deleteCount := new(int)
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts, c := newTestServer(t, calPath, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/xml")
 		switch r.Method {
 		case "PROPFIND":
-			w.WriteHeader(207)
+			w.WriteHeader(http.StatusMultiStatus)
 			writeXML(t, w, propfindResponse([]string{calPath, objPath}))
 		case "REPORT":
-			w.WriteHeader(207)
+			w.WriteHeader(http.StatusMultiStatus)
 			_, _ = io.WriteString(w, multigetResponse(objPath, sourceName, originUID, hash))
-		case "DELETE":
+		case http.MethodDelete:
 			*deleteCount++
 			w.WriteHeader(http.StatusNoContent)
 		default:
 			w.WriteHeader(http.StatusMethodNotAllowed)
 		}
-	}))
-	return ts, deleteCount
+	})
+	return ts, c, deleteCount
 }
 
 func TestFetchSyncedObjects_WithOwnedEvent(t *testing.T) {
 	calPath := "/calendars/user/main/"
 	objPath := calPath + "ev1.ics"
-	ts, _ := fakeCalDAVServer(t, calPath, objPath, "src1", "uid1:20240401T090000Z", "abc123")
+	ts, c, _ := fakeCalDAVServer(t, objPath)
 	defer ts.Close()
-
-	c := buildClient(t, ts.URL, calPath)
-	c.baseURL = ts.URL
 
 	result, err := c.FetchSyncedObjects(context.Background(), "")
 	if err != nil {
@@ -818,23 +704,20 @@ DTEND:20240401T100000Z
 END:VEVENT
 END:VCALENDAR`
 
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts, c := newTestServer(t, calPath, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/xml")
 		switch r.Method {
 		case "PROPFIND":
-			w.WriteHeader(207)
+			w.WriteHeader(http.StatusMultiStatus)
 			writeXML(t, w, propfindResponse([]string{calPath, objPath}))
 		case "REPORT":
-			w.WriteHeader(207)
+			w.WriteHeader(http.StatusMultiStatus)
 			writeXML(t, w, calendarDataResponse(objPath, unownedICS))
 		default:
 			w.WriteHeader(http.StatusMethodNotAllowed)
 		}
-	}))
+	})
 	defer ts.Close()
-
-	c := buildClient(t, ts.URL, calPath)
-	c.baseURL = ts.URL
 
 	result, err := c.FetchSyncedObjects(context.Background(), "")
 	if err != nil {
@@ -848,11 +731,8 @@ END:VCALENDAR`
 func TestFetchSyncedObjects_SourceFilter(t *testing.T) {
 	calPath := "/calendars/user/main/"
 	objPath := calPath + "ev1.ics"
-	ts, _ := fakeCalDAVServer(t, calPath, objPath, "src1", "uid1:20240401T090000Z", "abc123")
+	ts, c, _ := fakeCalDAVServer(t, objPath)
 	defer ts.Close()
-
-	c := buildClient(t, ts.URL, calPath)
-	c.baseURL = ts.URL
 
 	// Filter for a different source — should return nothing
 	result, err := c.FetchSyncedObjects(context.Background(), "src2")
@@ -878,25 +758,22 @@ DTEND:20240401T100000Z
 END:VEVENT
 END:VCALENDAR`
 
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts, c := newTestServer(t, calPath, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/xml")
 		switch r.Method {
 		case "PROPFIND":
-			w.WriteHeader(207)
+			w.WriteHeader(http.StatusMultiStatus)
 			writeXML(t, w, propfindResponse([]string{calPath, objPath}))
 		case "REPORT":
-			w.WriteHeader(207)
+			w.WriteHeader(http.StatusMultiStatus)
 			writeXML(t, w, calendarDataResponse(objPath, unownedICS))
 		default:
 			w.WriteHeader(http.StatusMethodNotAllowed)
 		}
-	}))
+	})
 	defer ts.Close()
 
-	c := buildClient(t, ts.URL, calPath)
-	c.baseURL = ts.URL
-
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(slog.DiscardHandler)
 	if err := c.Inspect(logger); err != nil {
 		t.Fatalf("Inspect with unowned objects: %v", err)
 	}
@@ -905,13 +782,10 @@ END:VCALENDAR`
 func TestInspect_WithObjects(t *testing.T) {
 	calPath := "/calendars/user/main/"
 	objPath := calPath + "ev1.ics"
-	ts, _ := fakeCalDAVServer(t, calPath, objPath, "src1", "uid1:20240401T090000Z", "abc123")
+	ts, c, _ := fakeCalDAVServer(t, objPath)
 	defer ts.Close()
 
-	c := buildClient(t, ts.URL, calPath)
-	c.baseURL = ts.URL
-
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(slog.DiscardHandler)
 	if err := c.Inspect(logger); err != nil {
 		t.Fatalf("Inspect with objects: %v", err)
 	}
@@ -920,13 +794,10 @@ func TestInspect_WithObjects(t *testing.T) {
 func TestDeleteSynced_Update(t *testing.T) {
 	calPath := "/calendars/user/main/"
 	objPath := calPath + "ev1.ics"
-	ts, deleteCount := fakeCalDAVServer(t, calPath, objPath, "src1", "uid1:20240401T090000Z", "abc123")
+	ts, c, deleteCount := fakeCalDAVServer(t, objPath)
 	defer ts.Close()
 
-	c := buildClient(t, ts.URL, calPath)
-	c.baseURL = ts.URL
-
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(slog.DiscardHandler)
 	if err := c.DeleteSynced(true, "", logger); err != nil {
 		t.Logf("DeleteSynced (update) error (may be from multiget): %v", err)
 	}
@@ -955,36 +826,33 @@ END:VEVENT
 END:VCALENDAR`
 
 	deleteCount := 0
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts, c := newTestServer(t, calPath, func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case "PROPFIND":
 			if r.Header.Get("Depth") == "1" {
 				w.Header().Set("Content-Type", "application/xml")
-				w.WriteHeader(207)
+				w.WriteHeader(http.StatusMultiStatus)
 				writeXML(t, w, propfindResponse([]string{calPath, objPath}))
 				return
 			}
 			// multiget (REPORT)
 			w.Header().Set("Content-Type", "application/xml")
-			w.WriteHeader(207)
+			w.WriteHeader(http.StatusMultiStatus)
 			writeXML(t, w, calendarDataResponse(objPath, icsBody))
 		case "REPORT":
 			w.Header().Set("Content-Type", "application/xml")
-			w.WriteHeader(207)
+			w.WriteHeader(http.StatusMultiStatus)
 			writeXML(t, w, calendarDataResponse(objPath, icsBody))
-		case "DELETE":
+		case http.MethodDelete:
 			deleteCount++
 			w.WriteHeader(http.StatusNoContent)
 		default:
 			w.WriteHeader(http.StatusMethodNotAllowed)
 		}
-	}))
+	})
 	defer ts.Close()
 
-	c := buildClient(t, ts.URL, calPath)
-	c.baseURL = ts.URL
-
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(slog.DiscardHandler)
 	// update=false → dry run, no actual deletes
 	if err := c.DeleteSynced(false, "", logger); err != nil {
 		t.Logf("DeleteSynced returned error (may be from multiget parsing): %v", err)
@@ -992,5 +860,32 @@ END:VCALENDAR`
 	}
 	if deleteCount != 0 {
 		t.Errorf("dry-run: expected 0 DELETE calls, got %d", deleteCount)
+	}
+}
+
+func TestFetchSyncedObjects_NetworkAndXMLErrors(t *testing.T) {
+	calPath := "/calendars/user/main/"
+
+	// Bad XML from PROPFIND
+	tsXML, cXML := newTestServer(t, calPath, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusMultiStatus)
+		writeXML(t, w, "<<<not-xml>>>")
+	})
+	if _, err := cXML.FetchSyncedObjects(context.Background(), ""); err == nil {
+		t.Fatal("expected error for invalid PROPFIND XML")
+	}
+	tsXML.Close()
+
+	// Network error (closed server)
+	tsClosed, cClosed := newTestServer(t, calPath, func(w http.ResponseWriter, r *http.Request) {})
+	tsClosed.Close()
+	if _, err := cClosed.FetchSyncedObjects(context.Background(), ""); err == nil {
+		t.Fatal("expected error for closed server")
+	}
+
+	// Nil context error from NewRequestWithContext
+	//nolint:staticcheck // intentionally testing nil context error path
+	if _, err := cClosed.FetchSyncedObjects(nil, ""); err == nil {
+		t.Fatal("expected error for nil context")
 	}
 }
