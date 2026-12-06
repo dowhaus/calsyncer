@@ -6,7 +6,7 @@ require (
 	github.com/dowhaus/appconf v0.1.0
 	github.com/dowhaus/apprun v0.2.0
 	github.com/dowhaus/sets v0.2.0
-	github.com/emersion/go-ical v0.0.0-20240127095438-fc1c9d8fb2b6
+	github.com/emersion/go-ical v0.0.0-20261112170022-46c5b53a1723
 	github.com/emersion/go-webdav v0.5.0
 	github.com/google/uuid v1.6.0
 )
