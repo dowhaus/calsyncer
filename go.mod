@@ -7,7 +7,7 @@ require (
 	github.com/dowhaus/apprun v0.2.0
 	github.com/dowhaus/sets v0.2.0
 	github.com/emersion/go-ical v0.0.0-20261112170022-46c5b53a1723
-	github.com/emersion/go-webdav v0.5.0
+	github.com/emersion/go-webdav v0.8.0
 	github.com/google/uuid v1.6.0
 )
 
