@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.3](https://github.com/dowhaus/calsyncer/compare/v0.2.2...v0.2.3) (2026-12-07)
+
+
+### Bug Fixes
+
+* **caldav:** update go-webdav to v0.8.0 and pass nil options ([#21](https://github.com/dowhaus/calsyncer/issues/21)) ([5995ad1](https://github.com/dowhaus/calsyncer/commit/5995ad1eedbc35a1915b699c4a50f70679190280))
+
 ## [0.2.2](https://github.com/dowhaus/calsyncer/compare/v0.2.1...v0.2.2) (2026-12-06)
 
 
