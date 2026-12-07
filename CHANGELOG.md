@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.2](https://github.com/dowhaus/calsyncer/compare/v0.2.1...v0.2.2) (2026-12-06)
+
+
+### Bug Fixes
+
+* **release:** trigger v0.2.2 binary release ([#18](https://github.com/dowhaus/calsyncer/issues/18)) ([28dbce3](https://github.com/dowhaus/calsyncer/commit/28dbce3ab679863c617ef99b1eb184977aca17c6))
+
 ## [0.2.1](https://github.com/dowhaus/calsyncer/compare/v0.2.0...v0.2.1) (2026-12-06)
 
 
