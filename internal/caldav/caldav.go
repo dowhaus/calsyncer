@@ -341,7 +341,7 @@ func (c *Client) DeleteSynced(update bool, singleCalendar string, logger *slog.L
 
 // PutCalendarObject writes a CalDAV object (create or update).
 func (c *Client) PutCalendarObject(ctx context.Context, path string, cal *ical.Calendar, etag string) error {
-	if _, err := c.client.PutCalendarObject(ctx, path, cal); err != nil {
+	if _, err := c.client.PutCalendarObject(ctx, path, cal, nil); err != nil {
 		return fmt.Errorf("PUT %s: %w", path, err)
 	}
 	return nil
@@ -349,7 +349,7 @@ func (c *Client) PutCalendarObject(ctx context.Context, path string, cal *ical.C
 
 // DeleteCalendarObject deletes a CalDAV object by path.
 func (c *Client) DeleteCalendarObject(ctx context.Context, path string) error {
-	if err := c.client.RemoveAll(ctx, path); err != nil {
+	if err := c.client.RemoveAll(ctx, path, nil); err != nil {
 		return fmt.Errorf("DELETE %s: %w", path, err)
 	}
 	return nil
