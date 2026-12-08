@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.5](https://github.com/dowhaus/calsyncer/compare/v0.2.4...v0.2.5) (2026-12-08)
+
+
+### Bug Fixes
+
+* **deps:** update module github.com/dowhaus/apprun to v0.4.0 ([#26](https://github.com/dowhaus/calsyncer/issues/26)) ([2763282](https://github.com/dowhaus/calsyncer/commit/2763282ee8e10c8f8770107e2a6a13ef59bde520))
+
 ## [0.2.4](https://github.com/dowhaus/calsyncer/compare/v0.2.3...v0.2.4) (2026-12-07)
 
 
