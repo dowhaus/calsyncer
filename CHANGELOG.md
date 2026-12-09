@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.6](https://github.com/dowhaus/calsyncer/compare/v0.2.5...v0.2.6) (2026-12-09)
+
+
+### Bug Fixes
+
+* **deps:** update go module directive to v1.27.5 ([#28](https://github.com/dowhaus/calsyncer/issues/28)) ([d1883b3](https://github.com/dowhaus/calsyncer/commit/d1883b373349c02177e9a253e4e1a88ff915d6f7))
+* **deps:** update module github.com/dowhaus/apprun to v0.4.1 ([#29](https://github.com/dowhaus/calsyncer/issues/29)) ([1197be4](https://github.com/dowhaus/calsyncer/commit/1197be4d6ed6adf9557c2817169109513145a7b4))
+
 ## [0.2.5](https://github.com/dowhaus/calsyncer/compare/v0.2.4...v0.2.5) (2026-12-08)
 
 
