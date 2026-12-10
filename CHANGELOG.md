@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.9](https://github.com/dowhaus/calsyncer/compare/v0.2.8...v0.2.9) (2026-12-10)
+
+
+### Bug Fixes
+
+* **deps:** update module github.com/emersion/go-webdav to v0.8.1 ([#20](https://github.com/dowhaus/calsyncer/issues/20)) ([883b29d](https://github.com/dowhaus/calsyncer/commit/883b29d12eb5ab43388528daa4b6360411428b58))
+
 ## [0.2.8](https://github.com/dowhaus/calsyncer/compare/v0.2.7...v0.2.8) (2026-12-10)
 
 
