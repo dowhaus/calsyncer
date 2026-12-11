@@ -4,11 +4,11 @@ package caldav
 import (
 	"context"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"strings"
 
 	"github.com/dowhaus/calsyncer/internal/config"
@@ -184,10 +184,7 @@ func (c *Client) ExtractSyncerMeta(obj caldav.CalendarObject) (source, originUID
 
 // propfindObjectPaths lists the paths of all .ics objects in the calendar via PROPFIND Depth:1.
 // Requesting only DAV:getetag keeps the response small and works on every server we've tested.
-func (c *Client) propfindObjectPaths(ctx context.Context) ([]string, error) {
-	fullURL, _ := url.Parse(c.baseURL)
-	fullURL.Path = c.calendarURL
-
+func (c *Client) propfindObjectPaths(ctx context.Context) (paths []string, retErr error) {
 	body := `<?xml version="1.0" encoding="UTF-8"?>
 <d:propfind xmlns:d="DAV:">
   <d:prop>
@@ -195,21 +192,26 @@ func (c *Client) propfindObjectPaths(ctx context.Context) ([]string, error) {
   </d:prop>
 </d:propfind>`
 
-	req, err := http.NewRequestWithContext(ctx, "PROPFIND", fullURL.String(), strings.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, "PROPFIND", c.baseURL, strings.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
+	req.URL.Path = c.calendarURL
+	req.URL.RawPath = ""
 	req.Header.Set("Content-Type", "application/xml; charset=utf-8")
 	req.Header.Set("Depth", "1")
 
 	resp, err := c.rawClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("PROPFIND %q: %w", fullURL.String(), err)
+		return nil, fmt.Errorf("PROPFIND %q: %w", req.URL.String(), err)
 	}
-	defer func() { _ = resp.Body.Close() }()
+	defer func() { retErr = errors.Join(retErr, resp.Body.Close()) }()
 
 	if resp.StatusCode != http.StatusMultiStatus {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		b, readErr := io.ReadAll(io.LimitReader(resp.Body, 512))
+		if readErr != nil {
+			return nil, fmt.Errorf("PROPFIND returned %d (read body: %w)", resp.StatusCode, readErr)
+		}
 		return nil, fmt.Errorf("PROPFIND returned %d: %s", resp.StatusCode, b)
 	}
 
@@ -223,14 +225,14 @@ func (c *Client) propfindObjectPaths(ctx context.Context) ([]string, error) {
 		return nil, fmt.Errorf("parsing PROPFIND response: %w", err)
 	}
 
-	var paths []string
+	var pathsFound []string
 	for _, r := range ms.Responses {
 		if strings.HasSuffix(r.Href, "/") {
 			continue // skip the collection itself
 		}
-		paths = append(paths, r.Href)
+		pathsFound = append(pathsFound, r.Href)
 	}
-	return paths, nil
+	return pathsFound, nil
 }
 
 func (c *Client) multiGetPaths(ctx context.Context, paths []string) ([]caldav.CalendarObject, error) {
