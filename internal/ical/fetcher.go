@@ -78,7 +78,10 @@ func (f *HTTPFetcher) FetchEventGroups(url string) (map[string]*EventGroup, erro
 	}()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 512))
+		if readErr != nil {
+			return nil, fmt.Errorf("HTTP GET %s: status %d (read body: %w)", url, resp.StatusCode, readErr)
+		}
 		return nil, fmt.Errorf("HTTP GET %s: status %d: %s", url, resp.StatusCode, body)
 	}
 

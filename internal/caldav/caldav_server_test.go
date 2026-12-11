@@ -883,6 +883,25 @@ func TestFetchSyncedObjects_NetworkAndXMLErrors(t *testing.T) {
 		t.Fatal("expected error for closed server")
 	}
 
+	// Truncated non-207 error body triggers ReadAll failure.
+	tsBodyErr, cBodyErr := newTestServer(t, calPath, func(w http.ResponseWriter, r *http.Request) {
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			t.Fatal("hijack unsupported")
+		}
+		conn, buf, err := hj.Hijack()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = buf.WriteString("HTTP/1.1 500 Internal Server Error\r\nContent-Length: 100\r\n\r\npart")
+		_ = buf.Flush()
+		_ = conn.Close()
+	})
+	if _, err := cBodyErr.FetchSyncedObjects(context.Background(), ""); err == nil || !strings.Contains(err.Error(), "read body") {
+		t.Fatalf("expected truncated body read error, got %v", err)
+	}
+	tsBodyErr.Close()
+
 	// Nil context error from NewRequestWithContext
 	var nilCtx context.Context
 	if _, err := cClosed.FetchSyncedObjects(nilCtx, ""); err == nil {

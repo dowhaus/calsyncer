@@ -350,3 +350,23 @@ func TestFetchEventGroups_CloseBodyError(t *testing.T) {
 		t.Errorf("expected 0 groups, got %d", len(groups))
 	}
 }
+
+type errBodyReader struct{}
+
+func (errBodyReader) Read([]byte) (int, error) { return 0, errors.New("read error") }
+
+type errReadBodyTransport struct{}
+
+func (errReadBodyTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return &http.Response{
+		StatusCode: http.StatusInternalServerError,
+		Body:       io.NopCloser(errBodyReader{}),
+	}, nil
+}
+
+func TestFetchEventGroups_ErrorBodyReadFailure(t *testing.T) {
+	f := ical.NewHTTPFetcher(ical.WithHTTPClient(&http.Client{Transport: errReadBodyTransport{}}))
+	if _, err := f.FetchEventGroups("http://example.com/cal.ics"); err == nil || !strings.Contains(err.Error(), "read body") {
+		t.Fatalf("expected error body read failure, got %v", err)
+	}
+}
