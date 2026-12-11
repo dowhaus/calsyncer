@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.11](https://github.com/dowhaus/calsyncer/compare/v0.2.10...v0.2.11) (2026-12-11)
+
+
+### Bug Fixes
+
+* **lint:** handle errors explicitly without blank assignments ([#39](https://github.com/dowhaus/calsyncer/issues/39)) ([8ed67be](https://github.com/dowhaus/calsyncer/commit/8ed67be9c05b2b452191243532ba0b1f43ed5a60))
+
 ## [0.2.10](https://github.com/dowhaus/calsyncer/compare/v0.2.9...v0.2.10) (2026-12-11)
 
 
