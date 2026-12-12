@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/dowhaus/appconf v0.1.2
-	github.com/dowhaus/apprun v0.7.1
+	github.com/dowhaus/apprun v0.7.2
 	github.com/dowhaus/sets v0.2.1
 	github.com/emersion/go-ical v0.0.0-20261112170022-46c5b53a1723
 	github.com/emersion/go-webdav v0.8.1
