@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/dowhaus/calsyncer/compare/v0.2.13...v0.3.0) (2026-12-13)
+
+
+### Features
+
+* **cli:** configure SMTP summary mailer and email on changes or errors ([#46](https://github.com/dowhaus/calsyncer/issues/46)) ([99809c1](https://github.com/dowhaus/calsyncer/commit/99809c18c380d9eae586ee44fd8c5f62cf4644e8))
+
 ## [0.2.13](https://github.com/dowhaus/calsyncer/compare/v0.2.12...v0.2.13) (2026-12-12)
 
 
