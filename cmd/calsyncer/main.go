@@ -11,6 +11,7 @@ func main() {
 		"calsyncer",
 		"Sync iCal feeds into a shared CalDAV calendar",
 		apprun.WithAutoDotEnv(true),
+		apprun.WithSummaryMailer(apprun.NewSMTPMailerFromConfig("calsyncer", "/etc/gofig/secrets", "/etc/gofig")),
 	)
 	myApp.Run()
 }

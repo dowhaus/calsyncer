@@ -56,6 +56,7 @@ type Syncer struct {
 	TransformSkip  int
 	TransformEdit  int
 	AllDayBusySkip int
+	Failed         int
 }
 
 // Option is a functional option for Syncer.
@@ -121,6 +122,7 @@ func (s *Syncer) Run() error {
 			continue
 		}
 		if err := s.syncSource(ctx, src); err != nil {
+			s.Failed++
 			s.logger.Error("failed to sync source", "source", src.Name, "err", err)
 		}
 	}
