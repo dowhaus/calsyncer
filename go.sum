@@ -7,8 +7,8 @@ github.com/dowhaus/apprun v0.7.2/go.mod h1:xY/840fWVdB5K0//ZzCHRNJCc0ZSUuQGLjdr0
 github.com/dowhaus/sets v0.2.1 h1:r9nnXZCIQLehOmf58G35huEydPG1ymKLO3JwcArc9to=
 github.com/dowhaus/sets v0.2.1/go.mod h1:koDY7IeejI2wapqT3wekhZ+bCzdOxL1U/mquZyL1c2c=
 github.com/emersion/go-ical v0.0.0-20250609112844-439c63cef608/go.mod h1:BEksegNspIkjCQfmzWgsgbu6KdeJ/4LwUZs7DMBzjzw=
-github.com/emersion/go-ical v0.0.0-20261112170022-46c5b53a1723 h1:p8cDduDfznI5LDWxHDRD2B7b6y2TlFRVV4i5xzKq4xk=
-github.com/emersion/go-ical v0.0.0-20261112170022-46c5b53a1723/go.mod h1:BEksegNspIkjCQfmzWgsgbu6KdeJ/4LwUZs7DMBzjzw=
+github.com/emersion/go-ical v0.0.0-20261223184706-a50ced66ec10 h1:xgKJtNF9HEnNIuOs7MjKb/KJCOaD/5dSf9zxKNqEhu0=
+github.com/emersion/go-ical v0.0.0-20261223184706-a50ced66ec10/go.mod h1:BEksegNspIkjCQfmzWgsgbu6KdeJ/4LwUZs7DMBzjzw=
 github.com/emersion/go-vcard v0.0.0-20241024213814-c9703dde27ff/go.mod h1:HMJKR5wlh/ziNp+sHEDV2ltblO4JD2+IdDOWtGcQBTM=
 github.com/emersion/go-webdav v0.8.1 h1:vr7z5w4gZotx2pBvFVZEB5eJ7WOUcfgdmgLHsBHkWPg=
 github.com/emersion/go-webdav v0.8.1/go.mod h1:/CletBm2Vo0CX6I20VQsoRkkX1CzzNCK1PNCqKW//iQ=
