@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.1](https://github.com/dowhaus/calsyncer/compare/v0.3.0...v0.3.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **deps:** update github.com/emersion/go-ical digest to a50ced6 ([#48](https://github.com/dowhaus/calsyncer/issues/48)) ([901b37b](https://github.com/dowhaus/calsyncer/commit/901b37bf8a05d7584a26c61374f1867447753c21))
+* **deps:** update module github.com/emersion/go-webdav to v0.8.2 ([#49](https://github.com/dowhaus/calsyncer/issues/49)) ([863e655](https://github.com/dowhaus/calsyncer/commit/863e655178e98a7ef65dab6fe8625ad006c32516))
+
 ## [0.3.0](https://github.com/dowhaus/calsyncer/compare/v0.2.13...v0.3.0) (2026-12-13)
 
 
